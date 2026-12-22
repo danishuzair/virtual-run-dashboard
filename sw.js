@@ -1,8 +1,10 @@
 /**
  * sw.js — Offline-safe Service Worker for GitHub Pages (relative paths only).
+ * Uses network-first with cache fallback so deployed updates apply immediately online
+ * while still working fully offline on a treadmill.
  */
 
-const CACHE_NAME = 'virtual-run-dashboard-v1';
+const CACHE_NAME = 'virtual-run-dashboard-v2';
 
 const PRECACHE_ASSETS = [
   './',
@@ -47,20 +49,16 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Stale-while-revalidate for static app assets
+  // Network-first with cache fallback so updates deploy immediately when online
   event.respondWith(
-    caches.match(request).then((cached) => {
-      const networkFetch = fetch(request)
-        .then((response) => {
-          if (response && response.ok && response.type === 'basic') {
-            const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
-          }
-          return response;
-        })
-        .catch(() => cached);
-
-      return cached || networkFetch;
-    })
+    fetch(request)
+      .then((response) => {
+        if (response && response.ok && response.type === 'basic') {
+          const copy = response.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+        }
+        return response;
+      })
+      .catch(() => caches.match(request))
   );
 });

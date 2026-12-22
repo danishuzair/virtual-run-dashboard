@@ -1142,6 +1142,34 @@ input:focus-visible + .switch-track {
   color: var(--text-muted);
 }
 
+.ble-log-details {
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 8px;
+}
+
+.ble-log-details summary {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.ble-debug-log {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  line-height: 1.4;
+  color: var(--text-secondary);
+  max-height: 140px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 /* Toast */
 .toast {
   position: fixed;

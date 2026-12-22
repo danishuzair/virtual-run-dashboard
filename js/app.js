@@ -129,6 +129,7 @@ const dom = {
   settingChime: document.getElementById('setting-chime'),
   settingWarning10: document.getElementById('setting-warning10'),
   btnTestAudio: document.getElementById('btn-test-audio'),
+  bleDebugLog: document.getElementById('ble-debug-log'),
   toast: document.getElementById('toast'),
 };
 
@@ -334,7 +335,7 @@ function renderConnectionState(bleDetail = null) {
     dom.btnBleConnect.textContent = 'Connect Watch';
     dom.btnBleReconnect.classList.add('hidden');
   } else if (status === 'error') {
-    dom.bleStatusText.textContent = 'BLE Unavailable';
+    dom.bleStatusText.textContent = BleManager.isSupported() ? 'BLE Error' : 'No Web BLE';
     dom.btnBleConnect.textContent = 'Connect Watch';
     dom.btnBleReconnect.classList.toggle('hidden', !canReconnect);
   } else {
@@ -1171,7 +1172,13 @@ notifications.onVisualCue((cue) => {
 ble.addEventListener('status', (e) => {
   renderConnectionState(e.detail);
   if (e.detail.message) {
-    showToast(e.detail.message, e.detail.status === 'error' ? 3800 : 2400);
+    showToast(e.detail.message, e.detail.status === 'error' ? 4500 : 2400);
+  }
+});
+
+ble.addEventListener('log', (e) => {
+  if (dom.bleDebugLog) {
+    dom.bleDebugLog.textContent = e.detail.logs.join('\n');
   }
 });
 

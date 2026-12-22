@@ -1,10 +1,18 @@
 /**
  * ble.js — Web Bluetooth (BLE) client for Garmin Forerunner 945 "Virtual Run" mode
- * (and standard BLE HR / RSC sensors), optimized for Bluefy on iOS.
+ * (and standard BLE HR / RSC sensors), hardened for Bluefy on iOS & desktop Chrome/Edge.
  *
  * Services & Characteristics:
  * - Heart Rate Service (0x180D) -> Heart Rate Measurement (0x2A37)
  * - Running Speed & Cadence Service (0x1814, optional) -> RSC Measurement (0x2A53)
+ *
+ * Bluefy / iOS Compatibility Notes:
+ * - Uses full lowercase 128-bit UUID strings (avoids Bluefy numeric-UUID parsing quirks).
+ * - Uses `acceptAllDevices: true` + `optionalServices` so Garmin Virtual Run devices
+ *   always appear in iOS CoreBluetooth's device picker even when primary advertisement
+ *   packets omit strict 16-bit service UUID lists.
+ * - Includes multi-format service/characteristic lookup fallbacks (`128-bit` -> alias ->
+ *   `16-bit` -> `getPrimaryServices()` scan) and DataView normalization.
  *
  * Future extension point:
  * - Add FTMS Treadmill Control (Service 0x1826, Treadmill Data 0x2ACD,
@@ -13,23 +21,49 @@
  */
 
 export const BLE_UUIDS = {
-  HR_SERVICE: 0x180d,
-  HR_MEASUREMENT: 0x2a37,
-  RSC_SERVICE: 0x1814,
-  RSC_MEASUREMENT: 0x2a53,
+  HR_SERVICE: '0000180d-0000-1000-8000-00805f9b34fb',
+  HR_SERVICE_NUM: 0x180d,
+  HR_SERVICE_ALIAS: 'heart_rate',
+  HR_SERVICE_SHORT: '180d',
+
+  HR_MEASUREMENT: '00002a37-0000-1000-8000-00805f9b34fb',
+  HR_MEASUREMENT_NUM: 0x2a37,
+  HR_MEASUREMENT_ALIAS: 'heart_rate_measurement',
+  HR_MEASUREMENT_SHORT: '2a37',
+
+  RSC_SERVICE: '00001814-0000-1000-8000-00805f9b34fb',
+  RSC_SERVICE_NUM: 0x1814,
+  RSC_SERVICE_ALIAS: 'running_speed_and_cadence',
+  RSC_SERVICE_SHORT: '1814',
+
+  RSC_MEASUREMENT: '00002a53-0000-1000-8000-00805f9b34fb',
+  RSC_MEASUREMENT_NUM: 0x2a53,
+  RSC_MEASUREMENT_ALIAS: 'rsc_measurement',
+  RSC_MEASUREMENT_SHORT: '2a53',
 };
 
 export const METERS_PER_MILE = 1609.344;
 const MIN_MOVING_SPEED_MPS = 0.4; // Below ~0.9 mph (~67:00 min/mi), treat as stopped
 
+function toDataView(raw) {
+  if (!raw) return null;
+  if (raw instanceof DataView) return raw;
+  if (raw instanceof ArrayBuffer) return new DataView(raw);
+  if (ArrayBuffer.isView(raw)) {
+    return new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
+  }
+  return null;
+}
+
 /**
  * Parses BLE Heart Rate Measurement (0x2A37).
  * Supports both 8-bit (flags bit 0 === 0) and 16-bit LE (flags bit 0 === 1) HR formats.
  *
- * @param {DataView} dataView
+ * @param {DataView|ArrayBuffer|ArrayBufferView} rawValue
  * @returns {{ hr: number, is16Bit: boolean, sensorContact: boolean|null } | null}
  */
-export function parseHeartRateMeasurement(dataView) {
+export function parseHeartRateMeasurement(rawValue) {
+  const dataView = toDataView(rawValue);
   if (!dataView || dataView.byteLength < 2) return null;
 
   const flags = dataView.getUint8(0);
@@ -55,7 +89,7 @@ export function parseHeartRateMeasurement(dataView) {
  * - Bytes 1..2: Instantaneous Speed (uint16 LE, resolution 1/256 m/s)
  * - Byte 3: Instantaneous Cadence (uint8, steps per minute on Garmin Virtual Run)
  *
- * @param {DataView} dataView
+ * @param {DataView|ArrayBuffer|ArrayBufferView} rawValue
  * @returns {{
  *   speedMps: number,
  *   paceSecPerMile: number|null,
@@ -65,7 +99,8 @@ export function parseHeartRateMeasurement(dataView) {
  *   isRunning: boolean
  * } | null}
  */
-export function parseRscMeasurement(dataView) {
+export function parseRscMeasurement(rawValue) {
+  const dataView = toDataView(rawValue);
   if (!dataView || dataView.byteLength < 4) return null;
 
   const flags = dataView.getUint8(0);
@@ -112,6 +147,53 @@ export function formatPaceMinPerMile(paceSecPerMile) {
   return `${minutes}:${String(seconds).padStart(2, '0')}`;
 }
 
+async function findPrimaryService(server, { uuid128, alias, num, shortHex }) {
+  const candidates = [uuid128, alias, num].filter((c) => c !== undefined && c !== null);
+  for (const id of candidates) {
+    try {
+      const svc = await server.getPrimaryService(id);
+      if (svc) return svc;
+    } catch {
+      // Try next UUID representation for Bluefy/CoreBluetooth compatibility.
+    }
+  }
+
+  // Final fallback: enumerate services and match by 4-char 16-bit UUID suffix.
+  if (typeof server.getPrimaryServices === 'function') {
+    try {
+      const services = await server.getPrimaryServices();
+      const match = services.find((s) => String(s.uuid || '').toLowerCase().includes(shortHex));
+      if (match) return match;
+    } catch {
+      // Ignore enumeration errors.
+    }
+  }
+  return null;
+}
+
+async function findCharacteristic(service, { uuid128, alias, num, shortHex }) {
+  const candidates = [uuid128, alias, num].filter((c) => c !== undefined && c !== null);
+  for (const id of candidates) {
+    try {
+      const ch = await service.getCharacteristic(id);
+      if (ch) return ch;
+    } catch {
+      // Try next UUID format.
+    }
+  }
+
+  if (typeof service.getCharacteristics === 'function') {
+    try {
+      const chars = await service.getCharacteristics();
+      const match = chars.find((c) => String(c.uuid || '').toLowerCase().includes(shortHex));
+      if (match) return match;
+    } catch {
+      // Ignore enumeration errors.
+    }
+  }
+  return null;
+}
+
 export class BleManager extends EventTarget {
   constructor() {
     super();
@@ -122,6 +204,7 @@ export class BleManager extends EventTarget {
     this._status = 'disconnected';
     this._hasRsc = false;
     this._manualDisconnect = false;
+    this._logs = [];
 
     this._latest = {
       hr: null,
@@ -137,7 +220,11 @@ export class BleManager extends EventTarget {
   }
 
   static isSupported() {
-    return typeof navigator !== 'undefined' && 'bluetooth' in navigator;
+    return (
+      typeof navigator !== 'undefined' &&
+      Boolean(navigator.bluetooth) &&
+      typeof navigator.bluetooth.requestDevice === 'function'
+    );
   }
 
   get status() {
@@ -156,37 +243,59 @@ export class BleManager extends EventTarget {
     return this._hasRsc;
   }
 
+  get logs() {
+    return [...this._logs];
+  }
+
+  _log(message) {
+    const time = new Date().toLocaleTimeString([], { hour12: false });
+    const entry = `[${time}] ${message}`;
+    this._logs.push(entry);
+    if (this._logs.length > 25) this._logs.shift();
+    this.dispatchEvent(new CustomEvent('log', { detail: { entry, logs: this.logs } }));
+  }
+
   async connect() {
     if (!BleManager.isSupported()) {
-      const msg = 'Web Bluetooth is unavailable. On iPhone, open this page in Bluefy.';
+      const msg = 'Web Bluetooth is unavailable here. On iPhone, open this HTTPS URL in Bluefy.';
+      this._log(`ERROR: ${msg}`);
       this._setStatus('error', msg);
       throw new Error(msg);
     }
 
     this._manualDisconnect = false;
-    this._setStatus('connecting', 'Searching for Garmin Virtual Run...');
+    this._setStatus('connecting', 'Opening Bluetooth picker...');
+    this._log('Calling requestDevice(acceptAllDevices: true)...');
 
     try {
-      // Match either 0x180D (HR) or 0x1814 (RSC) in primary advertisements,
-      // which improves discovery reliability for Garmin Forerunner 945 in Bluefy.
+      // `acceptAllDevices: true` + full lowercase 128-bit `optionalServices` is the most
+      // reliable strategy across Bluefy (iOS CoreBluetooth) and desktop Chrome/Edge,
+      // because Garmin Virtual Run often omits service UUIDs from filtered scan responses.
       const device = await navigator.bluetooth.requestDevice({
-        filters: [
-          { services: [BLE_UUIDS.HR_SERVICE] },
-          { services: [BLE_UUIDS.RSC_SERVICE] },
-        ],
+        acceptAllDevices: true,
         optionalServices: [BLE_UUIDS.HR_SERVICE, BLE_UUIDS.RSC_SERVICE],
       });
 
+      this._log(`Selected device: "${device.name || 'Unnamed'}" (id: ${device.id || 'n/a'})`);
       this._attachDevice(device);
       await this._connectGatt(device);
       return device;
     } catch (err) {
+      const errName = err?.name || 'Error';
+      const errMsg = err?.message || String(err || 'Bluetooth connection failed.');
+      this._log(`${errName}: ${errMsg}`);
+
       // User cancelling the Bluefy/Chrome picker is not a fatal error.
-      if (err && (err.name === 'NotFoundError' || err.name === 'AbortError')) {
+      if (
+        errName === 'NotFoundError' ||
+        errName === 'AbortError' ||
+        /cancel/i.test(errMsg)
+      ) {
         this._setStatus('disconnected', 'Device selection cancelled.');
         return null;
       }
-      this._setStatus('error', err?.message || 'Bluetooth connection failed.');
+
+      this._setStatus('error', `${errName}: ${errMsg}`);
       throw err;
     }
   }
@@ -194,6 +303,7 @@ export class BleManager extends EventTarget {
   async reconnect() {
     if (!BleManager.isSupported()) {
       const msg = 'Web Bluetooth is unavailable in this browser.';
+      this._log(`ERROR: ${msg}`);
       this._setStatus('error', msg);
       throw new Error(msg);
     }
@@ -204,12 +314,13 @@ export class BleManager extends EventTarget {
 
     this._manualDisconnect = false;
     this._setStatus('reconnecting', `Reconnecting to ${this.deviceName}...`);
+    this._log(`Attempting direct GATT reconnect to ${this.deviceName}...`);
 
     try {
       await this._connectGatt(this._device);
       return this._device;
-    } catch {
-      // Fallback to device picker if cached GATT handle expired on iOS/Bluefy.
+    } catch (err) {
+      this._log(`Direct reconnect failed (${err?.message || err}); reopening device picker...`);
       return this.connect();
     }
   }
@@ -226,6 +337,7 @@ export class BleManager extends EventTarget {
     }
     this._server = null;
     this._hasRsc = false;
+    this._log('Disconnected manually.');
     this._setStatus('disconnected', 'Disconnected from watch.');
   }
 
@@ -248,45 +360,88 @@ export class BleManager extends EventTarget {
       totalDistanceM: null,
     };
 
+    this._log('Connecting GATT server...');
     const server = await device.gatt.connect();
     this._server = server;
+    this._log('GATT connected. Discovering services...');
 
     let connectedServices = 0;
 
     // 1. Heart Rate Service (0x180D / 0x2A37)
     try {
-      const hrService = await server.getPrimaryService(BLE_UUIDS.HR_SERVICE);
-      const hrChar = await hrService.getCharacteristic(BLE_UUIDS.HR_MEASUREMENT);
-      this._hrChar = hrChar;
-      hrChar.addEventListener('characteristicvaluechanged', this._onHrValue);
-      await hrChar.startNotifications();
-      connectedServices += 1;
+      const hrService = await findPrimaryService(server, {
+        uuid128: BLE_UUIDS.HR_SERVICE,
+        alias: BLE_UUIDS.HR_SERVICE_ALIAS,
+        num: BLE_UUIDS.HR_SERVICE_NUM,
+        shortHex: BLE_UUIDS.HR_SERVICE_SHORT,
+      });
+
+      if (hrService) {
+        const hrChar = await findCharacteristic(hrService, {
+          uuid128: BLE_UUIDS.HR_MEASUREMENT,
+          alias: BLE_UUIDS.HR_MEASUREMENT_ALIAS,
+          num: BLE_UUIDS.HR_MEASUREMENT_NUM,
+          shortHex: BLE_UUIDS.HR_MEASUREMENT_SHORT,
+        });
+        if (hrChar) {
+          this._hrChar = hrChar;
+          hrChar.addEventListener('characteristicvaluechanged', this._onHrValue);
+          await hrChar.startNotifications();
+          connectedServices += 1;
+          this._log('Subscribed to Heart Rate (0x2A37).');
+        } else {
+          this._log('HR service found, but 0x2A37 characteristic missing.');
+        }
+      } else {
+        this._log('Heart Rate service (0x180D) not found on device.');
+      }
     } catch (err) {
-      console.warn('[BLE] Heart Rate service unavailable on device:', err);
+      this._log(`HR setup error: ${err?.message || err}`);
     }
 
     // 2. Optional Running Speed & Cadence Service (0x1814 / 0x2A53)
     this._hasRsc = false;
     try {
-      const rscService = await server.getPrimaryService(BLE_UUIDS.RSC_SERVICE);
-      const rscChar = await rscService.getCharacteristic(BLE_UUIDS.RSC_MEASUREMENT);
-      this._rscChar = rscChar;
-      rscChar.addEventListener('characteristicvaluechanged', this._onRscValue);
-      await rscChar.startNotifications();
-      this._hasRsc = true;
-      connectedServices += 1;
-    } catch {
-      // Optional service — HR-only watches/straps still work seamlessly.
+      const rscService = await findPrimaryService(server, {
+        uuid128: BLE_UUIDS.RSC_SERVICE,
+        alias: BLE_UUIDS.RSC_SERVICE_ALIAS,
+        num: BLE_UUIDS.RSC_SERVICE_NUM,
+        shortHex: BLE_UUIDS.RSC_SERVICE_SHORT,
+      });
+
+      if (rscService) {
+        const rscChar = await findCharacteristic(rscService, {
+          uuid128: BLE_UUIDS.RSC_MEASUREMENT,
+          alias: BLE_UUIDS.RSC_MEASUREMENT_ALIAS,
+          num: BLE_UUIDS.RSC_MEASUREMENT_NUM,
+          shortHex: BLE_UUIDS.RSC_MEASUREMENT_SHORT,
+        });
+        if (rscChar) {
+          this._rscChar = rscChar;
+          rscChar.addEventListener('characteristicvaluechanged', this._onRscValue);
+          await rscChar.startNotifications();
+          this._hasRsc = true;
+          connectedServices += 1;
+          this._log('Subscribed to Running Speed & Cadence (0x2A53).');
+        }
+      } else {
+        this._log('Optional RSC service (0x1814) not present (HR-only mode).');
+      }
+    } catch (err) {
       this._hasRsc = false;
+      this._log(`Optional RSC skipped: ${err?.message || err}`);
     }
 
     if (connectedServices === 0) {
-      throw new Error('Connected device exposes neither Heart Rate (0x180D) nor RSC (0x1814).');
+      throw new Error(
+        'No Heart Rate (0x180D) or RSC (0x1814) service found. Make sure your Garmin is on the Virtual Run screen.'
+      );
     }
 
     const detailMsg = this._hasRsc
       ? `Connected to ${this.deviceName} (HR + Pace/Cadence)`
       : `Connected to ${this.deviceName} (HR only)`;
+    this._log(detailMsg);
     this._setStatus('connected', detailMsg);
   }
 
@@ -317,14 +472,16 @@ export class BleManager extends EventTarget {
   }
 
   _handleHrNotification(event) {
-    const parsed = parseHeartRateMeasurement(event.target.value);
+    const raw = event?.target?.value ?? this._hrChar?.value;
+    const parsed = parseHeartRateMeasurement(raw);
     if (!parsed) return;
     this._latest.hr = parsed.hr;
     this._emitTelemetry();
   }
 
   _handleRscNotification(event) {
-    const parsed = parseRscMeasurement(event.target.value);
+    const raw = event?.target?.value ?? this._rscChar?.value;
+    const parsed = parseRscMeasurement(raw);
     if (!parsed) return;
     this._latest.speedMps = parsed.speedMps;
     this._latest.paceSecPerMile = parsed.paceSecPerMile;
@@ -346,6 +503,7 @@ export class BleManager extends EventTarget {
       return;
     }
 
+    this._log(`Unexpected disconnect from ${this.deviceName}.`);
     this._setStatus('disconnected', `Connection lost to ${this.deviceName}. Tap Reconnect.`);
   }
 
