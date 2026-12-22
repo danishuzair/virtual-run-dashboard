@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#090d16" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Virtual Run" />
+  <meta name="description" content="Treadmill-ready Web BLE dashboard for Garmin Forerunner 945 Virtual Run with structured workouts and voice cues." />
+  <title>Virtual Run Dashboard</title>
+
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+  <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+  <link rel="stylesheet" href="./css/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header & View Switcher -->
+    <header class="app-header">
+      <div class="brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <span class="brand-title">Virtual Run</span>
+      </div>
+
+      <nav class="tab-switcher" role="tablist" aria-label="Views">
+        <button
+          id="tab-run"
+          class="tab-btn is-active"
+          type="button"
+          role="tab"
+          aria-selected="true"
+          aria-controls="view-dashboard"
+        >
+          Run
+        </button>
+        <button
+          id="tab-workouts"
+          class="tab-btn"
+          type="button"
+          role="tab"
+          aria-selected="false"
+          aria-controls="view-builder"
+        >
+          Workouts
+        </button>
+      </nav>
+
+      <button
+        id="btn-open-settings"
+        class="icon-btn"
+        type="button"
+        aria-label="Audio and alert settings"
+        title="Audio &amp; Alert Settings"
+      >
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="3"></circle>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+        </svg>
+      </button>
+    </header>
+
+    <!-- =========================================================
+         VIEW 1: TREADMILL DASHBOARD
+         ========================================================= -->
+    <main id="view-dashboard" class="view is-active" role="tabpanel" aria-labelledby="tab-run">
+      <!-- Connection & Demo Mode Strip -->
+      <section class="connection-bar" aria-label="Sensor connection">
+        <div class="connection-status-wrap">
+          <span id="ble-status-badge" class="status-badge" data-state="disconnected">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span id="ble-status-text">Disconnected</span>
+          </span>
+          <div class="connection-actions">
+            <button id="btn-ble-connect" class="btn btn-sm btn-ble" type="button">
+              Connect Watch
+            </button>
+            <button id="btn-ble-reconnect" class="btn btn-sm btn-warn hidden" type="button">
+              Reconnect
+            </button>
+          </div>
+        </div>
+
+        <label class="demo-toggle" for="toggle-demo">
+          <span class="demo-toggle-label">Demo Mode</span>
+          <input id="toggle-demo" type="checkbox" role="switch" />
+          <span class="switch-track" aria-hidden="true"></span>
+        </label>
+      </section>
+
+      <!-- Active Phase Banner -->
+      <section id="phase-banner" class="phase-banner" style="--phase-color: #059669;" aria-live="polite">
+        <div class="phase-banner-top">
+          <div class="workout-picker-wrap">
+            <label for="select-workout" class="sr-only">Active workout</label>
+            <select id="select-workout" class="workout-select" aria-label="Select workout"></select>
+          </div>
+          <span id="phase-step-badge" class="phase-step-badge">Phase 1 / 2</span>
+        </div>
+
+        <div class="phase-banner-main">
+          <div id="phase-name" class="phase-name">Zone 2 Easy</div>
+          <div id="phase-next" class="phase-next">Next: Steady • 15:00</div>
+        </div>
+
+        <!-- Segmented Workout Progress Bar -->
+        <div class="phase-progress-wrap" aria-label="Workout progress">
+          <div id="phase-segments" class="phase-segments"></div>
+          <div class="workout-progress-track">
+            <div id="workout-progress-fill" class="workout-progress-fill" style="width: 0%;"></div>
+          </div>
+        </div>
+
+        <!-- High-visibility flash overlay for phase transitions & 10s warnings -->
+        <div id="phase-flash-overlay" class="phase-flash-overlay" aria-hidden="true">
+          <span id="phase-flash-text">NEXT PHASE</span>
+        </div>
+      </section>
+
+      <!-- Primary Timers Grid -->
+      <section class="timers-grid" aria-label="Workout timers">
+        <article class="metric-card timer-card timer-card--primary">
+          <div class="metric-label">Phase Remaining</div>
+          <div id="timer-phase-remaining" class="metric-value metric-value--hero tabular">25:00</div>
+          <div id="timer-phase-sub" class="metric-sub">Ready to start</div>
+        </article>
+
+        <article class="metric-card timer-card">
+          <div class="metric-label">Total Elapsed</div>
+          <div id="timer-total-elapsed" class="metric-value metric-value--lg tabular">0:00</div>
+          <div id="timer-total-planned" class="metric-sub">of 40:00</div>
+        </article>
+      </section>
+
+      <!-- Live Telemetry Grid -->
+      <section class="metrics-grid" aria-label="Live workout metrics">
+        <!-- Heart Rate Hero Card with Target Zone Highlight -->
+        <article id="card-hr" class="metric-card hr-card" data-hr-zone="none">
+          <div class="hr-card-header">
+            <span class="metric-label hr-label">
+              <span id="hr-pulse-icon" class="hr-pulse-icon" aria-hidden="true">♥</span>
+              Heart Rate
+            </span>
+            <span id="hr-zone-pill" class="hr-zone-pill">Target 135–150</span>
+          </div>
+          <div class="hr-value-row">
+            <span id="metric-hr" class="metric-value metric-value--hr tabular">--</span>
+            <span class="metric-unit">bpm</span>
+          </div>
+          <div id="hr-zone-feedback" class="hr-zone-feedback">Connect watch or enable Demo Mode</div>
+        </article>
+
+        <!-- Pace Card -->
+        <article class="metric-card secondary-metric-card">
+          <div class="metric-label">Pace</div>
+          <div class="metric-inline">
+            <span id="metric-pace" class="metric-value metric-value--md tabular">--:--</span>
+            <span class="metric-unit">min/mi</span>
+          </div>
+          <div id="metric-speed-sub" class="metric-sub">RSC 0x1814</div>
+        </article>
+
+        <!-- Cadence Card -->
+        <article class="metric-card secondary-metric-card">
+          <div class="metric-label">Cadence</div>
+          <div class="metric-inline">
+            <span id="metric-cadence" class="metric-value metric-value--md tabular">--</span>
+            <span class="metric-unit">spm</span>
+          </div>
+          <div class="metric-sub">Steps / min</div>
+        </article>
+      </section>
+
+      <!-- Treadmill Control Dock -->
+      <section class="control-dock" aria-label="Workout controls">
+        <button id="btn-start-pause" class="btn btn-primary btn-xl" type="button">
+          Start Workout
+        </button>
+
+        <div class="control-row-secondary">
+          <button id="btn-skip" class="btn btn-secondary" type="button">
+            Skip Phase
+          </button>
+          <button id="btn-reset" class="btn btn-secondary" type="button">
+            Reset
+          </button>
+          <button id="btn-wake-lock" class="btn btn-secondary" type="button" aria-pressed="false">
+            Wake: Off
+          </button>
+          <button id="btn-mute-quick" class="btn btn-secondary" type="button" aria-pressed="false">
+            Audio: On
+          </button>
+        </div>
+      </section>
+    </main>
+
+    <!-- =========================================================
+         VIEW 2: STRUCTURED WORKOUT BUILDER
+         ========================================================= -->
+    <section id="view-builder" class="view" role="tabpanel" aria-labelledby="tab-workouts" hidden>
+      <!-- Saved Workouts Library -->
+      <div class="panel">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">Saved Workouts</h2>
+            <p class="panel-subtitle">Stored locally on this device</p>
+          </div>
+          <div class="panel-actions">
+            <button id="btn-new-workout" class="btn btn-sm btn-primary" type="button">+ New</button>
+            <button id="btn-reset-defaults" class="btn btn-sm btn-ghost" type="button">Defaults</button>
+          </div>
+        </div>
+        <div id="workout-list" class="workout-list"></div>
+      </div>
+
+      <!-- Workout Editor -->
+      <div class="panel">
+        <div class="panel-header">
+          <div>
+            <h2 id="builder-heading" class="panel-title">Edit Workout</h2>
+            <p id="builder-summary" class="panel-subtitle">2 phases • 40:00 total</p>
+          </div>
+        </div>
+
+        <form id="workout-editor-form" class="editor-form" novalidate>
+          <div class="field-group">
+            <label class="field-label" for="builder-name">Workout Name</label>
+            <input
+              id="builder-name"
+              class="text-input"
+              type="text"
+              placeholder="e.g. Zone 2 + 4x20s Strides"
+              required
+            />
+          </div>
+
+          <div class="field-group">
+            <div class="field-label">Quick-Add Phase</div>
+            <div id="preset-chips" class="preset-chips"></div>
+          </div>
+
+          <div class="field-group">
+            <div class="field-label-row">
+              <span class="field-label">Phases</span>
+              <span class="field-hint">Use ↑ / ↓ to reorder</span>
+            </div>
+            <div id="builder-phases" class="builder-phases"></div>
+          </div>
+
+          <div id="builder-error" class="form-error hidden" role="alert"></div>
+
+          <div class="editor-actions">
+            <button id="btn-save-workout" class="btn btn-secondary" type="submit">
+              Save Workout
+            </button>
+            <button id="btn-save-and-load" class="btn btn-primary" type="button">
+              Save &amp; Run
+            </button>
+          </div>
+        </form>
+
+        <!-- Collapsible JSON Import / Export -->
+        <details class="json-details">
+          <summary>JSON Schema (View / Import / Export)</summary>
+          <div class="json-body">
+            <p class="field-hint">
+              Paste or edit a workout JSON object matching <code>{ name, phases: [{ label, durationSec, targetHrMin, targetHrMax, color }] }</code>.
+            </p>
+            <textarea id="builder-json-text" class="json-textarea" rows="10" spellcheck="false"></textarea>
+            <div class="json-actions">
+              <button id="btn-apply-json" class="btn btn-sm btn-secondary" type="button">Apply JSON to Editor</button>
+              <button id="btn-copy-json" class="btn btn-sm btn-ghost" type="button">Copy JSON</button>
+            </div>
+          </div>
+        </details>
+      </div>
+    </section>
+
+    <!-- Audio & Alert Settings Modal -->
+    <div id="modal-settings" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2 id="settings-title" class="panel-title">Audio &amp; Alert Settings</h2>
+          <button id="btn-close-settings" class="icon-btn" type="button" aria-label="Close settings">✕</button>
+        </div>
+
+        <div class="settings-list">
+          <label class="setting-row" for="setting-voice">
+            <div>
+              <div class="setting-title">Voice Cues (SpeechSynthesis)</div>
+              <div class="setting-desc">Announces phase name &amp; target HR range</div>
+            </div>
+            <input id="setting-voice" type="checkbox" role="switch" />
+            <span class="switch-track" aria-hidden="true"></span>
+          </label>
+
+          <label class="setting-row" for="setting-chime">
+            <div>
+              <div class="setting-title">Audio Beeps (Web Audio)</div>
+              <div class="setting-desc">Subtle chime at phase transitions &amp; completion</div>
+            </div>
+            <input id="setting-chime" type="checkbox" role="switch" />
+            <span class="switch-track" aria-hidden="true"></span>
+          </label>
+
+          <label class="setting-row" for="setting-warning10">
+            <div>
+              <div class="setting-title">10-Second Phase Warning</div>
+              <div class="setting-desc">Heads-up cue 10s before the next phase starts</div>
+            </div>
+            <input id="setting-warning10" type="checkbox" role="switch" />
+            <span class="switch-track" aria-hidden="true"></span>
+          </label>
+        </div>
+
+        <div class="modal-footer">
+          <button id="btn-test-audio" class="btn btn-primary" type="button">Test Audio &amp; Voice</button>
+          <p class="ios-tip">
+            iOS / Bluefy tip: Audio unlocks automatically when you tap <strong>Start Workout</strong> or <strong>Test Audio</strong>. Keep the iPhone ring/silent switch unmuted if voice cues don't play over speaker.
+          </p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Non-intrusive Toast Banner -->
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  </div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
