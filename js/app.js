@@ -31,13 +31,13 @@ import {
   upsertRunRecord,
   upsertWorkout,
   validateWorkout,
-} from './storage.js?v=6';
-import { WORKOUT_STATUS, WorkoutEngine, formatClock, getTotalDurationSec } from './workout-engine.js?v=6';
-import { BleManager, formatPaceMinPerMile } from './ble.js?v=6';
-import { TelemetrySimulator } from './simulator.js?v=6';
-import { NotificationManager } from './notifications.js?v=6';
-import { SessionLogger, formatRunForGeminiMarkdown } from './session-logger.js?v=6';
-import { fetchPlanFromSheet, pingSheet, pushRunToSheet } from './sheets-sync.js?v=6';
+} from './storage.js?v=7';
+import { WORKOUT_STATUS, WorkoutEngine, formatClock, getTotalDurationSec } from './workout-engine.js?v=7';
+import { BleManager, formatPaceMinPerMile } from './ble.js?v=7';
+import { TelemetrySimulator } from './simulator.js?v=7';
+import { NotificationManager } from './notifications.js?v=7';
+import { SessionLogger, formatRunForGeminiMarkdown } from './session-logger.js?v=7';
+import { fetchPlanFromSheet, pingSheet, pushRunToSheet } from './sheets-sync.js?v=7';
 
 // =========================================================================
 // App State & Core Services
@@ -1786,7 +1786,7 @@ function init() {
   renderRunHistory();
 
   appendBleLog(
-    `App v6 | scan=${settings.bleScanMode} | sheets=${Boolean(settings.sheetsUrl)} | secure=${window.isSecureContext} | ble=${Boolean(navigator.bluetooth)}`
+    `App v7 | scan=${settings.bleScanMode} | sheets=${Boolean(settings.sheetsUrl)} | secure=${window.isSecureContext} | ble=${Boolean(navigator.bluetooth)}`
   );
   appendBleLog(`UA: ${navigator.userAgent}`);
 
