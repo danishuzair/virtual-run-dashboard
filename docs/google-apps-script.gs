@@ -15,7 +15,7 @@
  * See docs/intervals-setup.md for the 2-minute setup:
  * 1. Paste your single static INTERVALS_API_KEY below (from Intervals.icu -> Settings -> Developer Settings).
  * 2. Run `backfillIntervalsRuns` once to import past runs + lap splits.
- * 3. Run `setupHourlyIntervalsTrigger` once to auto-sync future outdoor runs every hour.
+ * 3. Run `setupDailyIntervalsTrigger` once to auto-sync future outdoor runs once a day (~9 PM).
  *
  * Tabs created automatically on first run:
  * - Runs     : 1 summary row per workout (indoor BLE + Intervals.icu Garmin outdoor)
@@ -641,16 +641,16 @@ function backfillIntervalsRuns() {
 }
 
 /**
- * Run once in the Apps Script editor to enable automatic hourly syncing of future outdoor runs.
+ * Run once in the Apps Script editor to enable automatic daily syncing (~9 PM) of future outdoor runs.
  */
-function setupHourlyIntervalsTrigger() {
+function setupDailyIntervalsTrigger() {
   const existing = ScriptApp.getProjectTriggers();
   for (let i = 0; i < existing.length; i++) {
     if (existing[i].getHandlerFunction() === 'syncRecentIntervalsRuns') {
       ScriptApp.deleteTrigger(existing[i]);
     }
   }
-  ScriptApp.newTrigger('syncRecentIntervalsRuns').timeBased().everyHours(1).create();
-  Logger.log('Hourly Intervals.icu auto-sync trigger installed!');
-  return 'Hourly Intervals.icu auto-sync trigger installed!';
+  ScriptApp.newTrigger('syncRecentIntervalsRuns').timeBased().everyDays(1).atHour(21).create();
+  Logger.log('Daily Intervals.icu auto-sync trigger installed (~9 PM)!');
+  return 'Daily Intervals.icu auto-sync trigger installed (~9 PM)!';
 }

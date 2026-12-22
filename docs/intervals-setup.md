@@ -19,6 +19,6 @@
 2. Paste your API key into `INTERVALS_API_KEY` near the top of the file and click **Save**.
    *(If you already deployed the Web App earlier, click **Deploy → Manage deployments → Edit → New version** so your existing `/exec` URL stays unchanged.)*
 3. In the top toolbar dropdown, select **`backfillIntervalsRuns`** and click **Run** → imports up to 40 past runs (last 6 months) + lap/interval splits directly into your **`Runs`** and **`Segments`** tabs!
-4. Next, select **`setupHourlyIntervalsTrigger`** from the dropdown and click **Run** → installs a cloud timer that automatically pulls new outdoor runs every hour.
+4. Next, select **`setupDailyIntervalsTrigger`** from the dropdown and click **Run** → installs a cloud timer that automatically pulls new outdoor runs once a day (~9 PM).
 
 > **Automatic Deduplication:** Indoor treadmill runs already logged by your Virtual Run Dashboard (`source = ble`) are automatically skipped (±20 min window) so your indoor target-HR adherence and drift data are never duplicated.
