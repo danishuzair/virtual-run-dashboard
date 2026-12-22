@@ -27,11 +27,11 @@ import {
   toPortableWorkoutJson,
   upsertWorkout,
   validateWorkout,
-} from './storage.js?v=4';
-import { WORKOUT_STATUS, WorkoutEngine, formatClock, getTotalDurationSec } from './workout-engine.js?v=4';
-import { BleManager, formatPaceMinPerMile } from './ble.js?v=4';
-import { TelemetrySimulator } from './simulator.js?v=4';
-import { NotificationManager } from './notifications.js?v=4';
+} from './storage.js?v=5';
+import { WORKOUT_STATUS, WorkoutEngine, formatClock, getTotalDurationSec } from './workout-engine.js?v=5';
+import { BleManager, formatPaceMinPerMile } from './ble.js?v=5';
+import { TelemetrySimulator } from './simulator.js?v=5';
+import { NotificationManager } from './notifications.js?v=5';
 
 // =========================================================================
 // App State & Core Services
@@ -222,6 +222,8 @@ function evaluateHrZone(hr, targetMin, targetMax) {
 
 function switchView(viewName) {
   const isRun = viewName === 'run';
+  document.body.classList.toggle('view-run', isRun);
+  document.body.classList.toggle('view-builder', !isRun);
   dom.tabRun.classList.toggle('is-active', isRun);
   dom.tabRun.setAttribute('aria-selected', String(isRun));
   dom.tabWorkouts.classList.toggle('is-active', !isRun);
@@ -338,7 +340,7 @@ function renderConnectionState(bleDetail = null) {
   if (demoModeEnabled) {
     dom.bleStatusBadge.dataset.state = 'demo';
     dom.bleStatusText.textContent = 'Demo Mode';
-    dom.btnBleConnect.textContent = 'Connect Watch';
+    dom.btnBleConnect.textContent = 'Connect';
     dom.btnBleReconnect.classList.add('hidden');
     return;
   }
@@ -359,15 +361,15 @@ function renderConnectionState(bleDetail = null) {
     dom.btnBleReconnect.classList.add('hidden');
   } else if (status === 'reconnecting') {
     dom.bleStatusText.textContent = 'Reconnecting...';
-    dom.btnBleConnect.textContent = 'Connect Watch';
+    dom.btnBleConnect.textContent = 'Connect';
     dom.btnBleReconnect.classList.add('hidden');
   } else if (status === 'error') {
     dom.bleStatusText.textContent = BleManager.isSupported() ? 'BLE Error' : 'No Web BLE';
-    dom.btnBleConnect.textContent = 'Connect Watch';
+    dom.btnBleConnect.textContent = 'Connect';
     dom.btnBleReconnect.classList.toggle('hidden', !canReconnect);
   } else {
     dom.bleStatusText.textContent = 'Disconnected';
-    dom.btnBleConnect.textContent = 'Connect Watch';
+    dom.btnBleConnect.textContent = 'Connect';
     dom.btnBleReconnect.classList.toggle('hidden', !canReconnect);
   }
 }
@@ -1262,7 +1264,7 @@ function init() {
   loadDraftIntoEditor(getWorkoutById(activeWorkoutId));
 
   appendBleLog(
-    `App v4 | scan=${settings.bleScanMode} | secure=${window.isSecureContext} | navigator.bluetooth=${Boolean(navigator.bluetooth)}`
+    `App v5 | scan=${settings.bleScanMode} | secure=${window.isSecureContext} | navigator.bluetooth=${Boolean(navigator.bluetooth)}`
   );
   appendBleLog(`UA: ${navigator.userAgent}`);
 

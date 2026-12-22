@@ -13,9 +13,9 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
   <link rel="apple-touch-icon" href="./icons/icon-192.png" />
-  <link rel="stylesheet" href="./css/styles.css?v=4" />
+  <link rel="stylesheet" href="./css/styles.css?v=5" />
 </head>
-<body>
+<body class="view-run">
   <div class="app-shell">
     <!-- Top Header & View Switcher -->
     <header class="app-header">
@@ -74,7 +74,7 @@
           </span>
           <div class="connection-actions">
             <button id="btn-ble-connect" class="btn btn-sm btn-ble" type="button">
-              Connect Watch
+              Connect
             </button>
             <button id="btn-ble-reconnect" class="btn btn-sm btn-warn hidden" type="button">
               Reconnect
@@ -83,7 +83,7 @@
         </div>
 
         <label class="demo-toggle" for="toggle-demo">
-          <span class="demo-toggle-label">Demo Mode</span>
+          <span class="demo-toggle-label">Demo</span>
           <input id="toggle-demo" type="checkbox" role="switch" />
           <span class="switch-track" aria-hidden="true"></span>
         </label>
@@ -180,7 +180,7 @@
 
         <div class="control-row-secondary">
           <button id="btn-skip" class="btn btn-secondary" type="button">
-            Skip Phase
+            Skip
           </button>
           <button id="btn-reset" class="btn btn-secondary" type="button">
             Reset
@@ -332,7 +332,7 @@
             iOS / Bluefy tip: Audio unlocks automatically when you tap <strong>Start Workout</strong> or <strong>Test Audio</strong>. Keep the iPhone ring/silent switch unmuted if voice cues don't play over speaker.
           </p>
           <details class="ble-log-details">
-            <summary>BLE Diagnostic Log (v4)</summary>
+            <summary>BLE Diagnostic Log (v5)</summary>
             <pre id="ble-debug-log" class="ble-debug-log">Initializing diagnostics...</pre>
             <button id="btn-clear-cache" class="btn btn-sm btn-ghost" type="button" style="margin-top:8px;">
               Reset Cache &amp; Reload
@@ -346,6 +346,6 @@
     <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
   </div>
 
-  <script type="module" src="./js/app.js?v=4"></script>
+  <script type="module" src="./js/app.js?v=5"></script>
 </body>
 </html>
