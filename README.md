@@ -102,6 +102,7 @@ To automatically log every completed workout (overall + per-segment stats) to Go
 4. Copy the Web App URL (ends in `/exec`).
 5. In the dashboard, tap **⚙ Settings**, paste the URL and passphrase **once**, and tap **Test & Sync Plan**.
    - On first sync, the script automatically creates 3 tabs: **`Runs`**, **`Segments`**, and **`Plan`**.
+6. *(Optional — 100% Free)* To also auto-sync **past Garmin runs + future outdoor runs** (with laps & aerobic decoupling) via [Intervals.icu](https://intervals.icu/), follow [`docs/intervals-setup.md`](./docs/intervals-setup.md).
 
 ---
 
