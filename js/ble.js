@@ -281,8 +281,9 @@ export class BleManager extends EventTarget {
       await this._connectGatt(device);
       return device;
     } catch (err) {
-      const errName = err?.name || 'Error';
-      const errMsg = err?.message || String(err || 'Bluetooth connection failed.');
+      const isString = typeof err === 'string';
+      const errName = isString ? 'Error' : err?.name || 'Error';
+      const errMsg = isString ? err : err?.message || String(err || 'Bluetooth connection failed.');
       this._log(`${errName}: ${errMsg}`);
 
       // User cancelling the Bluefy/Chrome picker is not a fatal error.
@@ -295,8 +296,9 @@ export class BleManager extends EventTarget {
         return null;
       }
 
-      this._setStatus('error', `${errName}: ${errMsg}`);
-      throw err;
+      const fullMsg = isString ? errMsg : `${errName}: ${errMsg}`;
+      this._setStatus('error', fullMsg);
+      throw err instanceof Error ? err : new Error(fullMsg);
     }
   }
 

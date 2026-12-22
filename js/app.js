@@ -27,11 +27,11 @@ import {
   toPortableWorkoutJson,
   upsertWorkout,
   validateWorkout,
-} from './storage.js';
-import { WORKOUT_STATUS, WorkoutEngine, formatClock, getTotalDurationSec } from './workout-engine.js';
-import { BleManager, formatPaceMinPerMile } from './ble.js';
-import { TelemetrySimulator } from './simulator.js';
-import { NotificationManager } from './notifications.js';
+} from './storage.js?v=3';
+import { WORKOUT_STATUS, WorkoutEngine, formatClock, getTotalDurationSec } from './workout-engine.js?v=3';
+import { BleManager, formatPaceMinPerMile } from './ble.js?v=3';
+import { TelemetrySimulator } from './simulator.js?v=3';
+import { NotificationManager } from './notifications.js?v=3';
 
 // =========================================================================
 // App State & Core Services
@@ -130,6 +130,7 @@ const dom = {
   settingWarning10: document.getElementById('setting-warning10'),
   btnTestAudio: document.getElementById('btn-test-audio'),
   bleDebugLog: document.getElementById('ble-debug-log'),
+  btnClearCache: document.getElementById('btn-clear-cache'),
   toast: document.getElementById('toast'),
 };
 
@@ -153,6 +154,28 @@ function showToast(message, durationMs = 2600) {
   toastTimerId = setTimeout(() => {
     dom.toast.classList.add('hidden');
   }, durationMs);
+}
+
+function formatError(err) {
+  if (!err) return 'Unknown error';
+  if (typeof err === 'string') return err;
+  if (err.name && err.message) return `${err.name}: ${err.message}`;
+  if (err.message) return String(err.message);
+  try {
+    return JSON.stringify(err);
+  } catch {
+    return String(err);
+  }
+}
+
+const appLogs = [];
+function appendBleLog(line) {
+  const time = new Date().toLocaleTimeString([], { hour12: false });
+  appLogs.push(`[${time}] ${line}`);
+  if (appLogs.length > 30) appLogs.shift();
+  if (dom.bleDebugLog) {
+    dom.bleDebugLog.textContent = appLogs.join('\n');
+  }
 }
 
 function evaluateHrZone(hr, targetMin, targetMax) {
@@ -983,6 +1006,7 @@ dom.selectWorkout.addEventListener('change', (e) => {
 
 // BLE & Demo controls
 dom.btnBleConnect.addEventListener('click', async () => {
+  appendBleLog('Connect Watch tapped.');
   if (ble.status === 'connected') {
     await ble.disconnect();
     clearTelemetryDisplay();
@@ -994,16 +1018,21 @@ dom.btnBleConnect.addEventListener('click', async () => {
   try {
     await ble.connect();
   } catch (err) {
-    showToast(err.message || 'Could not connect to watch.', 3600);
+    const msg = formatError(err);
+    appendBleLog(`Connect caught: ${msg}`);
+    showToast(msg, 4800);
   }
 });
 
 dom.btnBleReconnect.addEventListener('click', async () => {
+  appendBleLog('Reconnect tapped.');
   if (demoModeEnabled) setDemoMode(false);
   try {
     await ble.reconnect();
   } catch (err) {
-    showToast(err.message || 'Reconnect failed.', 3200);
+    const msg = formatError(err);
+    appendBleLog(`Reconnect caught: ${msg}`);
+    showToast(msg, 4500);
   }
 });
 
@@ -1143,6 +1172,22 @@ dom.btnTestAudio.addEventListener('click', () => {
   notifications.testCue();
 });
 
+dom.btnClearCache?.addEventListener('click', async () => {
+  try {
+    if ('serviceWorker' in navigator) {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(regs.map((r) => r.unregister()));
+    }
+    if ('caches' in window) {
+      const keys = await caches.keys();
+      await Promise.all(keys.map((k) => caches.delete(k)));
+    }
+  } catch {
+    // Ignore cleanup errors.
+  }
+  location.reload();
+});
+
 // =========================================================================
 // Core Module Subscriptions
 // =========================================================================
@@ -1177,8 +1222,12 @@ ble.addEventListener('status', (e) => {
 });
 
 ble.addEventListener('log', (e) => {
-  if (dom.bleDebugLog) {
-    dom.bleDebugLog.textContent = e.detail.logs.join('\n');
+  if (e.detail?.entry) {
+    appLogs.push(e.detail.entry);
+    if (appLogs.length > 30) appLogs.shift();
+    if (dom.bleDebugLog) {
+      dom.bleDebugLog.textContent = appLogs.join('\n');
+    }
   }
 });
 
@@ -1202,6 +1251,11 @@ function init() {
   renderConnectionState();
   renderWorkoutSnapshot(engine.getSnapshot());
   loadDraftIntoEditor(getWorkoutById(activeWorkoutId));
+
+  appendBleLog(
+    `App v3 | secure=${window.isSecureContext} | navigator.bluetooth=${Boolean(navigator.bluetooth)} | requestDevice=${typeof navigator.bluetooth?.requestDevice}`
+  );
+  appendBleLog(`UA: ${navigator.userAgent}`);
 
   // Register offline-capable relative Service Worker for PWA & GitHub Pages
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {

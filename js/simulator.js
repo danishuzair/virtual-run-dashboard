@@ -6,7 +6,7 @@
  * without a physical Garmin watch connected.
  */
 
-import { METERS_PER_MILE } from './ble.js';
+import { METERS_PER_MILE } from './ble.js?v=3';
 
 function inferTargetsForPhase(phase) {
   if (!phase) {

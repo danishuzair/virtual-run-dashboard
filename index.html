@@ -13,7 +13,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
   <link rel="apple-touch-icon" href="./icons/icon-192.png" />
-  <link rel="stylesheet" href="./css/styles.css" />
+  <link rel="stylesheet" href="./css/styles.css?v=3" />
 </head>
 <body>
   <div class="app-shell">
@@ -320,8 +320,11 @@
             iOS / Bluefy tip: Audio unlocks automatically when you tap <strong>Start Workout</strong> or <strong>Test Audio</strong>. Keep the iPhone ring/silent switch unmuted if voice cues don't play over speaker.
           </p>
           <details class="ble-log-details">
-            <summary>BLE Diagnostic Log</summary>
-            <pre id="ble-debug-log" class="ble-debug-log">No Bluetooth events yet.</pre>
+            <summary>BLE Diagnostic Log (v3)</summary>
+            <pre id="ble-debug-log" class="ble-debug-log">Initializing diagnostics...</pre>
+            <button id="btn-clear-cache" class="btn btn-sm btn-ghost" type="button" style="margin-top:8px;">
+              Reset Cache &amp; Reload
+            </button>
           </details>
         </div>
       </div>
@@ -331,6 +334,6 @@
     <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
   </div>
 
-  <script type="module" src="./js/app.js"></script>
+  <script type="module" src="./js/app.js?v=3"></script>
 </body>
 </html>
