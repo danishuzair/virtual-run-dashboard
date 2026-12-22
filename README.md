@@ -90,6 +90,21 @@ Safari on iOS does not support Web Bluetooth natively, so use **Bluefy – Web B
 
 ---
 
+## Google Sheets Closed-Loop Sync (Runs, Segments & Plan)
+
+To automatically log every completed workout (overall + per-segment stats) to Google Sheets AND pull structured workouts from a **`Plan`** tab:
+
+1. Create a new Google Sheet (e.g. `Virtual Run Log & Plan`).
+2. Open **Extensions → Apps Script**, paste [`docs/google-apps-script.gs`](./docs/google-apps-script.gs), and replace `SECRET_TOKEN` with your own passphrase.
+3. Click **Save**, then **Deploy → New deployment → Web app**:
+   - **Execute as:** `Me`
+   - **Who has access:** `Anyone`
+4. Copy the Web App URL (ends in `/exec`).
+5. In the dashboard, tap **⚙ Settings**, paste the URL and passphrase **once**, and tap **Test & Sync Plan**.
+   - On first sync, the script automatically creates 3 tabs: **`Runs`**, **`Segments`**, and **`Plan`**.
+
+---
+
 ## Local Development
 
 Serve the directory with any static HTTP server:

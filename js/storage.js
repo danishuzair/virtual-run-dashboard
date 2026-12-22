@@ -10,6 +10,7 @@ const STORAGE_KEYS = {
   WORKOUTS: 'vrd_v1_workouts',
   ACTIVE_WORKOUT_ID: 'vrd_v1_active_workout_id',
   SETTINGS: 'vrd_v1_settings',
+  RUN_HISTORY: 'vrd_v1_run_history',
 };
 
 export const PHASE_COLORS = [
@@ -39,6 +40,10 @@ export const DEFAULT_SETTINGS = {
   warning10sEnabled: true,
   wakeLockPreferred: true,
   bleScanMode: 'garmin', // 'garmin' | 'fitness' | 'all'
+  sheetsUrl: '',
+  sheetsToken: '',
+  autoSyncRuns: true,
+  logDemoRuns: false,
 };
 
 export const DEFAULT_WORKOUTS = [
@@ -153,7 +158,8 @@ export function validateWorkout(raw) {
   });
 
   const id = typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : generateWorkoutId();
-  return { id, name, phases };
+  const origin = raw.origin === 'sheet' ? 'sheet' : 'local';
+  return { id, name, phases, origin };
 }
 
 /**
@@ -233,6 +239,58 @@ export function resetDefaultWorkouts() {
   return seeded;
 }
 
+export function mergeSheetWorkouts(sheetWorkouts) {
+  const current = loadWorkouts();
+  const localOnly = current.filter((w) => w.origin !== 'sheet' && !String(w.id).startsWith('sheet-'));
+  const normalizedSheet = sheetWorkouts.map((w) => ({
+    ...validateWorkout(w),
+    origin: 'sheet',
+  }));
+  // Put Sheet-synced workouts at the top so today's Gemini plan is immediately selectable
+  const merged = [...normalizedSheet, ...localOnly];
+  saveWorkouts(merged);
+  return merged;
+}
+
+export function loadRunHistory() {
+  const store = getStorage();
+  if (!store) return [];
+  try {
+    const raw = store.getItem(STORAGE_KEYS.RUN_HISTORY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveRunHistory(runs) {
+  const store = getStorage();
+  const trimmed = Array.isArray(runs) ? runs.slice(0, 60) : [];
+  if (store) {
+    store.setItem(STORAGE_KEYS.RUN_HISTORY, JSON.stringify(trimmed));
+  }
+  return trimmed;
+}
+
+export function upsertRunRecord(run) {
+  if (!run || !run.runId) return loadRunHistory();
+  const history = loadRunHistory();
+  const idx = history.findIndex((r) => r.runId === run.runId);
+  if (idx >= 0) {
+    history[idx] = { ...history[idx], ...run };
+  } else {
+    history.unshift(run);
+  }
+  return saveRunHistory(history);
+}
+
+export function deleteRunRecord(runId) {
+  const next = loadRunHistory().filter((r) => r.runId !== runId);
+  return saveRunHistory(next);
+}
+
 export function loadActiveWorkoutId(workouts = loadWorkouts()) {
   const store = getStorage();
   const savedId = store ? store.getItem(STORAGE_KEYS.ACTIVE_WORKOUT_ID) : null;
@@ -271,6 +329,12 @@ export function loadSettings() {
       bleScanMode: ['garmin', 'fitness', 'all'].includes(parsed.bleScanMode)
         ? parsed.bleScanMode
         : DEFAULT_SETTINGS.bleScanMode,
+      sheetsUrl: typeof parsed.sheetsUrl === 'string' ? parsed.sheetsUrl.trim() : '',
+      sheetsToken: typeof parsed.sheetsToken === 'string' ? parsed.sheetsToken.trim() : '',
+      autoSyncRuns:
+        parsed.autoSyncRuns !== undefined ? Boolean(parsed.autoSyncRuns) : DEFAULT_SETTINGS.autoSyncRuns,
+      logDemoRuns:
+        parsed.logDemoRuns !== undefined ? Boolean(parsed.logDemoRuns) : DEFAULT_SETTINGS.logDemoRuns,
     };
   } catch {
     return { ...DEFAULT_SETTINGS };

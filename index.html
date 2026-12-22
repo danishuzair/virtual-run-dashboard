@@ -13,7 +13,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
   <link rel="apple-touch-icon" href="./icons/icon-192.png" />
-  <link rel="stylesheet" href="./css/styles.css?v=5" />
+  <link rel="stylesheet" href="./css/styles.css?v=6" />
 </head>
 <body class="view-run">
   <div class="app-shell">
@@ -207,11 +207,26 @@
             <p class="panel-subtitle">Stored locally on this device</p>
           </div>
           <div class="panel-actions">
+            <button id="btn-sync-plan" class="btn btn-sm btn-ble" type="button">Sync Plan</button>
             <button id="btn-new-workout" class="btn btn-sm btn-primary" type="button">+ New</button>
             <button id="btn-reset-defaults" class="btn btn-sm btn-ghost" type="button">Defaults</button>
           </div>
         </div>
         <div id="workout-list" class="workout-list"></div>
+      </div>
+
+      <!-- Logged Run History & Sync Queue -->
+      <div class="panel">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">Recent Logged Runs</h2>
+            <p id="history-summary" class="panel-subtitle">Synced to Google Sheets &amp; saved locally</p>
+          </div>
+          <div class="panel-actions">
+            <button id="btn-retry-sync" class="btn btn-sm btn-secondary hidden" type="button">Sync Pending</button>
+          </div>
+        </div>
+        <div id="run-history-list" class="run-history-list"></div>
       </div>
 
       <!-- Workout Editor -->
@@ -324,6 +339,62 @@
               <option value="all">All Nearby BLE Devices</option>
             </select>
           </div>
+
+          <!-- Google Sheets Closed-Loop Sync -->
+          <div class="setting-section-label">Google Sheets Sync (Runs, Segments &amp; Plan)</div>
+
+          <div class="setting-row setting-row--stack">
+            <div>
+              <div class="setting-title">Apps Script Web App URL</div>
+              <div class="setting-desc">Paste once (ends in <code>/exec</code>) — saved on this phone</div>
+            </div>
+            <input
+              id="setting-sheets-url"
+              class="text-input"
+              type="url"
+              placeholder="https://script.google.com/macros/s/.../exec"
+              autocomplete="off"
+              spellcheck="false"
+            />
+          </div>
+
+          <div class="setting-row setting-row--stack">
+            <div>
+              <div class="setting-title">Sync Passphrase (Token)</div>
+              <div class="setting-desc">Matches <code>SECRET_TOKEN</code> in your Apps Script</div>
+            </div>
+            <input
+              id="setting-sheets-token"
+              class="text-input"
+              type="password"
+              placeholder="Your passphrase"
+              autocomplete="off"
+            />
+          </div>
+
+          <label class="setting-row" for="setting-auto-sync">
+            <div>
+              <div class="setting-title">Auto-Sync Completed Runs</div>
+              <div class="setting-desc">Automatically logs Runs &amp; Segments when a workout ends</div>
+            </div>
+            <input id="setting-auto-sync" type="checkbox" role="switch" />
+            <span class="switch-track" aria-hidden="true"></span>
+          </label>
+
+          <label class="setting-row" for="setting-log-demo">
+            <div>
+              <div class="setting-title">Include Demo Mode Runs</div>
+              <div class="setting-desc">Off by default so simulated tests don't clutter your Sheet</div>
+            </div>
+            <input id="setting-log-demo" type="checkbox" role="switch" />
+            <span class="switch-track" aria-hidden="true"></span>
+          </label>
+
+          <div class="sheets-test-actions">
+            <button id="btn-test-sheets" class="btn btn-sm btn-ble" type="button">Test &amp; Sync Plan</button>
+            <button id="btn-send-test-run" class="btn btn-sm btn-secondary" type="button">Send Test Row</button>
+          </div>
+          <div id="sheets-status-note" class="field-hint"></div>
         </div>
 
         <div class="modal-footer">
@@ -332,7 +403,7 @@
             iOS / Bluefy tip: Audio unlocks automatically when you tap <strong>Start Workout</strong> or <strong>Test Audio</strong>. Keep the iPhone ring/silent switch unmuted if voice cues don't play over speaker.
           </p>
           <details class="ble-log-details">
-            <summary>BLE Diagnostic Log (v5)</summary>
+            <summary>BLE Diagnostic Log (v6)</summary>
             <pre id="ble-debug-log" class="ble-debug-log">Initializing diagnostics...</pre>
             <button id="btn-clear-cache" class="btn btn-sm btn-ghost" type="button" style="margin-top:8px;">
               Reset Cache &amp; Reload
@@ -342,10 +413,48 @@
       </div>
     </div>
 
+    <!-- Post-Run Summary & Google Sheets Sync Modal -->
+    <div id="modal-run-summary" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="run-summary-title">
+      <div class="modal-card">
+        <div class="modal-header">
+          <div>
+            <h2 id="run-summary-title" class="panel-title">Run Summary</h2>
+            <p id="run-summary-subtitle" class="panel-subtitle"></p>
+          </div>
+          <button id="btn-close-run-summary" class="icon-btn" type="button" aria-label="Close run summary">✕</button>
+        </div>
+
+        <div id="run-sync-status" class="sync-pill" data-state="local">Saved locally</div>
+        <div id="run-summary-stats" class="summary-stats-grid"></div>
+        <div id="run-summary-segments" class="summary-segments"></div>
+
+        <div class="field-group">
+          <div class="field-label">How did it feel? (Optional RPE)</div>
+          <div id="rpe-chips" class="rpe-chips">
+            <button type="button" class="rpe-chip" data-rpe="Easy (3/10)">Easy</button>
+            <button type="button" class="rpe-chip" data-rpe="Good (5/10)">Good</button>
+            <button type="button" class="rpe-chip" data-rpe="Steady (6/10)">Steady</button>
+            <button type="button" class="rpe-chip" data-rpe="Hard (8/10)">Hard</button>
+            <button type="button" class="rpe-chip" data-rpe="Max (9/10)">Max</button>
+          </div>
+        </div>
+
+        <div class="field-group">
+          <label class="field-label" for="run-summary-notes">Notes for Gemini (Optional)</label>
+          <input id="run-summary-notes" class="text-input" type="text" placeholder="e.g. Legs felt fresh, treadmill 1% incline" />
+        </div>
+
+        <div class="summary-actions">
+          <button id="btn-sync-run-now" class="btn btn-primary" type="button">Save &amp; Sync to Sheet</button>
+          <button id="btn-copy-run-gemini" class="btn btn-secondary" type="button">Copy for Gemini</button>
+        </div>
+      </div>
+    </div>
+
     <!-- Non-intrusive Toast Banner -->
     <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
   </div>
 
-  <script type="module" src="./js/app.js?v=5"></script>
+  <script type="module" src="./js/app.js?v=6"></script>
 </body>
 </html>

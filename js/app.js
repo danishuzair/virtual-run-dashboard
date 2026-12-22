@@ -16,31 +16,39 @@
 import {
   PHASE_COLORS,
   PHASE_PRESETS,
+  deleteRunRecord,
   deleteWorkout,
   generateWorkoutId,
   loadActiveWorkoutId,
+  loadRunHistory,
   loadSettings,
   loadWorkouts,
+  mergeSheetWorkouts,
   resetDefaultWorkouts,
   saveActiveWorkoutId,
   saveSettings,
   toPortableWorkoutJson,
+  upsertRunRecord,
   upsertWorkout,
   validateWorkout,
-} from './storage.js?v=5';
-import { WORKOUT_STATUS, WorkoutEngine, formatClock, getTotalDurationSec } from './workout-engine.js?v=5';
-import { BleManager, formatPaceMinPerMile } from './ble.js?v=5';
-import { TelemetrySimulator } from './simulator.js?v=5';
-import { NotificationManager } from './notifications.js?v=5';
+} from './storage.js?v=6';
+import { WORKOUT_STATUS, WorkoutEngine, formatClock, getTotalDurationSec } from './workout-engine.js?v=6';
+import { BleManager, formatPaceMinPerMile } from './ble.js?v=6';
+import { TelemetrySimulator } from './simulator.js?v=6';
+import { NotificationManager } from './notifications.js?v=6';
+import { SessionLogger, formatRunForGeminiMarkdown } from './session-logger.js?v=6';
+import { fetchPlanFromSheet, pingSheet, pushRunToSheet } from './sheets-sync.js?v=6';
 
 // =========================================================================
 // App State & Core Services
 // =========================================================================
 
 let workouts = loadWorkouts();
+let runHistory = loadRunHistory();
 let activeWorkoutId = loadActiveWorkoutId(workouts);
 let settings = loadSettings();
 let draftWorkout = null;
+let activeSummaryRun = null;
 let demoModeEnabled = false;
 let latestTelemetry = { hr: null, paceSecPerMile: null, speedMps: null, cadence: null, source: null };
 let wakeLockSentinel = null;
@@ -54,6 +62,7 @@ const engine = new WorkoutEngine(getWorkoutById(activeWorkoutId));
 const ble = new BleManager();
 const simulator = new TelemetrySimulator();
 const notifications = new NotificationManager(settings);
+const sessionLogger = new SessionLogger();
 
 // =========================================================================
 // DOM References
@@ -104,10 +113,14 @@ const dom = {
   btnWakeLock: document.getElementById('btn-wake-lock'),
   btnMuteQuick: document.getElementById('btn-mute-quick'),
 
-  // Workout Builder
+  // Workout Builder & Run History
   workoutList: document.getElementById('workout-list'),
+  btnSyncPlan: document.getElementById('btn-sync-plan'),
   btnNewWorkout: document.getElementById('btn-new-workout'),
   btnResetDefaults: document.getElementById('btn-reset-defaults'),
+  historySummary: document.getElementById('history-summary'),
+  btnRetrySync: document.getElementById('btn-retry-sync'),
+  runHistoryList: document.getElementById('run-history-list'),
   builderHeading: document.getElementById('builder-heading'),
   builderSummary: document.getElementById('builder-summary'),
   workoutEditorForm: document.getElementById('workout-editor-form'),
@@ -129,9 +142,29 @@ const dom = {
   settingChime: document.getElementById('setting-chime'),
   settingWarning10: document.getElementById('setting-warning10'),
   settingBleScan: document.getElementById('setting-ble-scan'),
+  settingSheetsUrl: document.getElementById('setting-sheets-url'),
+  settingSheetsToken: document.getElementById('setting-sheets-token'),
+  settingAutoSync: document.getElementById('setting-auto-sync'),
+  settingLogDemo: document.getElementById('setting-log-demo'),
+  btnTestSheets: document.getElementById('btn-test-sheets'),
+  btnSendTestRun: document.getElementById('btn-send-test-run'),
+  sheetsStatusNote: document.getElementById('sheets-status-note'),
   btnTestAudio: document.getElementById('btn-test-audio'),
   bleDebugLog: document.getElementById('ble-debug-log'),
   btnClearCache: document.getElementById('btn-clear-cache'),
+
+  // Post-Run Summary Modal
+  modalRunSummary: document.getElementById('modal-run-summary'),
+  runSummaryTitle: document.getElementById('run-summary-title'),
+  runSummarySubtitle: document.getElementById('run-summary-subtitle'),
+  btnCloseRunSummary: document.getElementById('btn-close-run-summary'),
+  runSyncStatus: document.getElementById('run-sync-status'),
+  runSummaryStats: document.getElementById('run-summary-stats'),
+  runSummarySegments: document.getElementById('run-summary-segments'),
+  rpeChips: document.getElementById('rpe-chips'),
+  runSummaryNotes: document.getElementById('run-summary-notes'),
+  btnSyncRunNow: document.getElementById('btn-sync-run-now'),
+  btnCopyRunGemini: document.getElementById('btn-copy-run-gemini'),
   toast: document.getElementById('toast'),
 };
 
@@ -237,6 +270,7 @@ function switchView(viewName) {
 
   if (!isRun) {
     renderWorkoutList();
+    renderRunHistory();
     if (!draftWorkout) {
       loadDraftIntoEditor(getWorkoutById(activeWorkoutId));
     }
@@ -250,6 +284,10 @@ function syncSettingsUI() {
   if (dom.settingBleScan) {
     dom.settingBleScan.value = settings.bleScanMode || 'garmin';
   }
+  if (dom.settingSheetsUrl) dom.settingSheetsUrl.value = settings.sheetsUrl || '';
+  if (dom.settingSheetsToken) dom.settingSheetsToken.value = settings.sheetsToken || '';
+  if (dom.settingAutoSync) dom.settingAutoSync.checked = Boolean(settings.autoSyncRuns);
+  if (dom.settingLogDemo) dom.settingLogDemo.checked = Boolean(settings.logDemoRuns);
 
   const anyAudioOn = settings.voiceEnabled || settings.chimeEnabled;
   dom.btnMuteQuick.textContent = anyAudioOn ? 'Audio: On' : 'Audio: Mute';
@@ -384,6 +422,9 @@ function handleIncomingTelemetry(sample) {
   if (!demoModeEnabled && sample.source !== 'ble') return;
 
   latestTelemetry = sample;
+  if (engine.status === WORKOUT_STATUS.RUNNING) {
+    sessionLogger.recordTelemetry(sample, engine.getSnapshot());
+  }
   renderTelemetry();
 
   for (const subscriber of telemetrySubscribers) {
@@ -588,6 +629,12 @@ function renderWorkoutList() {
     const nameEl = document.createElement('div');
     nameEl.className = 'workout-item-name';
     nameEl.textContent = w.name + (isActive ? ' (Active)' : '');
+    if (w.origin === 'sheet') {
+      const tag = document.createElement('span');
+      tag.className = 'origin-badge';
+      tag.textContent = 'Sheet';
+      nameEl.appendChild(tag);
+    }
 
     const metaEl = document.createElement('div');
     metaEl.className = 'workout-item-meta';
@@ -994,7 +1041,305 @@ function selectActiveWorkout(workoutId) {
   activeWorkoutId = chosen.id;
   saveActiveWorkoutId(activeWorkoutId);
   populateWorkoutSelector();
+  sessionLogger.reset();
   engine.loadWorkout(chosen);
+}
+
+// =========================================================================
+// Run Logging, History & Google Sheets Closed-Loop Sync
+// =========================================================================
+
+function setSheetsNote(msg) {
+  if (dom.sheetsStatusNote) {
+    dom.sheetsStatusNote.textContent = msg || '';
+  }
+}
+
+function shouldAutoSyncRun(run) {
+  if (!settings.sheetsUrl || !settings.autoSyncRuns) return false;
+  if (run.source === 'sim' && !settings.logDemoRuns) return false;
+  return true;
+}
+
+async function syncRunRecordToSheet(run, { silent = false } = {}) {
+  if (!settings.sheetsUrl) {
+    if (!silent) showToast('Configure your Google Sheets Web App URL in ⚙ Settings first.');
+    return false;
+  }
+
+  run.syncStatus = 'pending';
+  runHistory = upsertRunRecord(run);
+  renderRunHistory();
+  if (activeSummaryRun?.runId === run.runId) {
+    updateRunSummarySyncPill('pending', 'Syncing to Google Sheet...');
+  }
+
+  try {
+    await pushRunToSheet({
+      url: settings.sheetsUrl,
+      token: settings.sheetsToken,
+      run,
+    });
+    run.syncStatus = 'synced';
+    runHistory = upsertRunRecord(run);
+    renderRunHistory();
+    if (activeSummaryRun?.runId === run.runId) {
+      updateRunSummarySyncPill('synced', 'Synced to Google Sheet (Runs + Segments)');
+    }
+    if (!silent) showToast('Run & segments synced to Google Sheet!');
+    return true;
+  } catch (err) {
+    run.syncStatus = 'error';
+    runHistory = upsertRunRecord(run);
+    renderRunHistory();
+    const msg = formatError(err);
+    if (activeSummaryRun?.runId === run.runId) {
+      updateRunSummarySyncPill('error', `Sync queued (${msg})`);
+    }
+    if (!silent) showToast(`Sync failed (saved locally): ${msg}`, 4200);
+    return false;
+  }
+}
+
+async function retryPendingSyncs({ silent = true } = {}) {
+  if (!settings.sheetsUrl) return 0;
+  const pending = runHistory.filter((r) => r.syncStatus === 'pending' || r.syncStatus === 'error');
+  let syncedCount = 0;
+  for (const run of pending) {
+    const ok = await syncRunRecordToSheet(run, { silent: true });
+    if (ok) syncedCount += 1;
+  }
+  if (!silent && syncedCount > 0) {
+    showToast(`Synced ${syncedCount} pending run${syncedCount === 1 ? '' : 's'} to Google Sheet.`);
+  }
+  return syncedCount;
+}
+
+async function syncPlanFromGoogleSheet({ silent = false } = {}) {
+  if (!settings.sheetsUrl) {
+    if (!silent) showToast('Add your Google Sheets Web App URL in ⚙ Settings first.');
+    return null;
+  }
+
+  try {
+    setSheetsNote('Syncing Plan tab...');
+    const res = await fetchPlanFromSheet({
+      url: settings.sheetsUrl,
+      token: settings.sheetsToken,
+    });
+    if (res.workouts.length === 0) {
+      setSheetsNote(`Connected to "${res.sheetName}", but the Plan tab has no workouts yet.`);
+      if (!silent) showToast('Connected! Plan tab has no workouts yet.');
+      return res;
+    }
+
+    workouts = mergeSheetWorkouts(res.workouts);
+    if (!workouts.some((w) => w.id === activeWorkoutId)) {
+      activeWorkoutId = workouts[0].id;
+      saveActiveWorkoutId(activeWorkoutId);
+    }
+    if (engine.status === WORKOUT_STATUS.IDLE) {
+      engine.loadWorkout(getWorkoutById(activeWorkoutId));
+    }
+    populateWorkoutSelector();
+    renderWorkoutList();
+
+    const msg = `Synced ${res.workouts.length} workout${res.workouts.length === 1 ? '' : 's'} from "${res.sheetName}".`;
+    setSheetsNote(msg);
+    if (!silent) showToast(msg);
+    return res;
+  } catch (err) {
+    const msg = formatError(err);
+    setSheetsNote(`Plan sync failed: ${msg}`);
+    if (!silent) showToast(`Plan sync failed: ${msg}`, 4200);
+    return null;
+  }
+}
+
+function updateRunSummarySyncPill(state, label) {
+  if (!dom.runSyncStatus) return;
+  dom.runSyncStatus.dataset.state = state;
+  dom.runSyncStatus.textContent = label;
+}
+
+function openRunSummaryModal(run) {
+  if (!run) return;
+  activeSummaryRun = run;
+
+  dom.runSummaryTitle.textContent = run.workoutName;
+  dom.runSummarySubtitle.textContent = `${run.date} at ${run.startTime} • ${run.source === 'ble' ? 'Garmin BLE' : run.source === 'sim' ? 'Demo Mode' : 'Timer'}`;
+
+  if (run.syncStatus === 'synced') {
+    updateRunSummarySyncPill('synced', 'Synced to Google Sheet (Runs + Segments)');
+  } else if (run.syncStatus === 'pending') {
+    updateRunSummarySyncPill('pending', 'Syncing to Google Sheet...');
+  } else if (run.source === 'sim' && !settings.logDemoRuns) {
+    updateRunSummarySyncPill('local', 'Demo run — saved locally only');
+  } else if (!settings.sheetsUrl) {
+    updateRunSummarySyncPill('local', 'Saved locally (configure Sheet URL in ⚙ Settings to auto-sync)');
+  } else {
+    updateRunSummarySyncPill(run.syncStatus || 'local', 'Saved locally');
+  }
+
+  const statItems = [
+    { lbl: 'Duration', val: run.durationFmt || '0:00' },
+    { lbl: 'Avg HR', val: run.avgHr ? `${run.avgHr}` : '--' },
+    { lbl: 'Max HR', val: run.maxHr ? `${run.maxHr}` : '--' },
+    { lbl: 'Avg Pace', val: run.avgPace || '--:--' },
+    { lbl: 'In Zone', val: run.pctInZone !== null && run.pctInZone !== undefined ? `${run.pctInZone}%` : '—' },
+    { lbl: 'HR Drift', val: run.hrDriftPct !== null && run.hrDriftPct !== undefined ? `${run.hrDriftPct}%` : '—' },
+  ];
+  dom.runSummaryStats.innerHTML = statItems
+    .map(
+      (s) =>
+        `<div class="summary-stat"><div class="summary-stat-val">${s.val}</div><div class="summary-stat-lbl">${s.lbl}</div></div>`
+    )
+    .join('');
+
+  dom.runSummarySegments.innerHTML = '';
+  for (const seg of run.segments || []) {
+    const row = document.createElement('div');
+    row.className = 'summary-seg-row';
+    const left = document.createElement('span');
+    left.className = 'summary-seg-name';
+    left.textContent = `${seg.phaseIndex}. ${seg.phaseLabel} (${formatClock(seg.actualSec)})`;
+    const right = document.createElement('span');
+    right.className = 'summary-seg-vals';
+    const parts = [];
+    if (seg.avgHr) parts.push(`${seg.avgHr} bpm`);
+    if (seg.avgPace) parts.push(seg.avgPace);
+    if (seg.pctInZone !== null && seg.pctInZone !== undefined) parts.push(`${seg.pctInZone}% Z`);
+    right.textContent = parts.join(' • ') || 'No telemetry';
+    row.append(left, right);
+    dom.runSummarySegments.appendChild(row);
+  }
+
+  dom.runSummaryNotes.value = run.notes || '';
+  dom.rpeChips.querySelectorAll('.rpe-chip').forEach((btn) => {
+    btn.classList.toggle('is-selected', btn.dataset.rpe === run.rpe);
+  });
+
+  dom.btnSyncRunNow.textContent = settings.sheetsUrl ? 'Save & Sync to Sheet' : 'Save Note Locally';
+  dom.modalRunSummary.classList.remove('hidden');
+}
+
+function finalizeAndRecordRun({ totalElapsedSec, autoSync = true }) {
+  const run = sessionLogger.finalizeSession({ totalElapsedSec });
+  if (!run) return null;
+
+  runHistory = upsertRunRecord(run);
+  renderRunHistory();
+  openRunSummaryModal(run);
+
+  if (autoSync && shouldAutoSyncRun(run)) {
+    syncRunRecordToSheet(run, { silent: true });
+  }
+  return run;
+}
+
+function renderRunHistory() {
+  if (!dom.runHistoryList) return;
+  dom.runHistoryList.innerHTML = '';
+
+  const pendingCount = runHistory.filter(
+    (r) => r.syncStatus === 'pending' || r.syncStatus === 'error'
+  ).length;
+  if (dom.btnRetrySync) {
+    dom.btnRetrySync.classList.toggle('hidden', pendingCount === 0 || !settings.sheetsUrl);
+    dom.btnRetrySync.textContent = `Sync Pending (${pendingCount})`;
+  }
+
+  if (runHistory.length === 0) {
+    dom.runHistoryList.innerHTML =
+      '<p class="field-hint">No runs logged yet. Completed runs will appear here with per-segment stats and Google Sheets sync status.</p>';
+    return;
+  }
+
+  for (const run of runHistory.slice(0, 15)) {
+    const item = document.createElement('div');
+    item.className = 'history-item';
+
+    const top = document.createElement('div');
+    top.className = 'history-item-top';
+
+    const titleWrap = document.createElement('div');
+    const name = document.createElement('div');
+    name.className = 'workout-item-name';
+    name.textContent = run.workoutName;
+    const meta = document.createElement('div');
+    meta.className = 'workout-item-meta';
+    meta.textContent = `${run.date} ${run.startTime} • ${run.durationFmt} • ${run.segments?.length || 0} segs`;
+    titleWrap.append(name, meta);
+
+    const pill = document.createElement('span');
+    pill.className = 'sync-pill';
+    pill.dataset.state = run.syncStatus || 'local';
+    pill.textContent =
+      run.syncStatus === 'synced'
+        ? 'Synced'
+        : run.syncStatus === 'pending'
+          ? 'Pending'
+          : run.syncStatus === 'error'
+            ? 'Retry'
+            : 'Local';
+
+    top.append(titleWrap, pill);
+
+    const metrics = document.createElement('div');
+    metrics.className = 'history-metrics';
+    const pieces = [
+      `HR ${run.avgHr ?? '--'}/${run.maxHr ?? '--'}`,
+      `Pace ${run.avgPace || '--:--'}`,
+      `Cad ${run.avgCadence ?? '--'}`,
+    ];
+    if (run.pctInZone !== null && run.pctInZone !== undefined) pieces.push(`${run.pctInZone}% in zone`);
+    if (run.hrDriftPct !== null && run.hrDriftPct !== undefined) pieces.push(`Drift ${run.hrDriftPct}%`);
+    metrics.textContent = pieces.join(' • ');
+
+    const actions = document.createElement('div');
+    actions.className = 'workout-item-actions';
+
+    const btnOpen = document.createElement('button');
+    btnOpen.type = 'button';
+    btnOpen.className = 'btn btn-sm btn-secondary';
+    btnOpen.textContent = 'Details';
+    btnOpen.addEventListener('click', () => openRunSummaryModal(run));
+
+    const btnCopy = document.createElement('button');
+    btnCopy.type = 'button';
+    btnCopy.className = 'btn btn-sm btn-ghost';
+    btnCopy.textContent = 'Copy for Gemini';
+    btnCopy.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard?.writeText(formatRunForGeminiMarkdown(run));
+        showToast('Copied Markdown run summary for Gemini.');
+      } catch {
+        showToast('Could not copy to clipboard.');
+      }
+    });
+
+    if (settings.sheetsUrl && run.syncStatus !== 'synced') {
+      const btnSync = document.createElement('button');
+      btnSync.type = 'button';
+      btnSync.className = 'btn btn-sm btn-ble';
+      btnSync.textContent = 'Sync';
+      btnSync.addEventListener('click', () => syncRunRecordToSheet(run, { silent: false }));
+      actions.appendChild(btnSync);
+    }
+
+    const btnDel = document.createElement('button');
+    btnDel.type = 'button';
+    btnDel.className = 'btn btn-sm btn-danger';
+    btnDel.textContent = 'Delete';
+    btnDel.addEventListener('click', () => {
+      runHistory = deleteRunRecord(run.runId);
+      renderRunHistory();
+    });
+
+    actions.append(btnOpen, btnCopy, btnDel);
+    item.append(top, metrics, actions);
+    dom.runHistoryList.appendChild(item);
+  }
 }
 
 // =========================================================================
@@ -1054,6 +1399,7 @@ dom.btnStartPause.addEventListener('click', () => {
     if (settings.wakeLockPreferred && isWakeLockSupported() && !wakeLockSentinel) {
       requestWakeLock(true);
     }
+    sessionLogger.startSession(engine.workout, demoModeEnabled ? 'sim' : ble.status === 'connected' ? 'ble' : null);
   }
   engine.toggleStartPause();
 });
@@ -1064,8 +1410,14 @@ dom.btnSkip.addEventListener('click', () => {
 });
 
 dom.btnReset.addEventListener('click', () => {
+  const snap = engine.getSnapshot();
+  if (sessionLogger.isActive && snap.totalElapsedSec >= 10) {
+    finalizeAndRecordRun({ totalElapsedSec: snap.totalElapsedSec, autoSync: false });
+  } else {
+    sessionLogger.reset();
+    showToast('Workout timer reset.');
+  }
   engine.reset();
-  showToast('Workout timer reset.');
 });
 
 dom.btnWakeLock.addEventListener('click', async () => {
@@ -1089,7 +1441,15 @@ dom.btnMuteQuick.addEventListener('click', () => {
   }
 });
 
-// Workout Builder Events
+// Workout Builder & History Events
+dom.btnSyncPlan?.addEventListener('click', () => {
+  syncPlanFromGoogleSheet({ silent: false });
+});
+
+dom.btnRetrySync?.addEventListener('click', () => {
+  retryPendingSyncs({ silent: false });
+});
+
 dom.btnNewWorkout.addEventListener('click', () => {
   loadDraftIntoEditor(null, true);
   dom.builderName.focus();
@@ -1179,6 +1539,160 @@ dom.settingBleScan?.addEventListener('change', (e) => {
   appendBleLog(`BLE scan filter set to: ${e.target.value}`);
 });
 
+dom.settingSheetsUrl?.addEventListener('change', (e) => {
+  updateAppSettings({ sheetsUrl: e.target.value.trim() });
+  renderRunHistory();
+});
+
+dom.settingSheetsToken?.addEventListener('change', (e) => {
+  updateAppSettings({ sheetsToken: e.target.value.trim() });
+});
+
+dom.settingAutoSync?.addEventListener('change', (e) => {
+  updateAppSettings({ autoSyncRuns: e.target.checked });
+});
+
+dom.settingLogDemo?.addEventListener('change', (e) => {
+  updateAppSettings({ logDemoRuns: e.target.checked });
+});
+
+dom.btnTestSheets?.addEventListener('click', async () => {
+  updateAppSettings({
+    sheetsUrl: dom.settingSheetsUrl.value.trim(),
+    sheetsToken: dom.settingSheetsToken.value.trim(),
+  });
+  try {
+    setSheetsNote('Testing connection...');
+    const ping = await pingSheet({ url: settings.sheetsUrl, token: settings.sheetsToken });
+    setSheetsNote(ping.message || 'Connected! Pulling Plan tab...');
+    await syncPlanFromGoogleSheet({ silent: false });
+  } catch (err) {
+    const msg = formatError(err);
+    setSheetsNote(`Error: ${msg}`);
+    showToast(msg, 4200);
+  }
+});
+
+dom.btnSendTestRun?.addEventListener('click', async () => {
+  updateAppSettings({
+    sheetsUrl: dom.settingSheetsUrl.value.trim(),
+    sheetsToken: dom.settingSheetsToken.value.trim(),
+  });
+  const now = new Date();
+  const dateStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const testRun = {
+    runId: `${dateStr}_test-sync`,
+    date: dateStr,
+    startTime: `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`,
+    workoutName: 'Test Sync: Easy + Stride',
+    source: 'sim',
+    durationSec: 60,
+    durationFmt: '1:00',
+    avgHr: 142,
+    maxHr: 168,
+    avgPace: '8:45',
+    avgCadence: 175,
+    pctBelowZone: 5,
+    pctInZone: 90,
+    pctAboveZone: 5,
+    hrDriftPct: 1.8,
+    rpe: 'Good (5/10)',
+    notes: 'Test row from Virtual Run Dashboard',
+    segments: [
+      {
+        phaseIndex: 1,
+        phaseLabel: 'Zone 2 Easy',
+        plannedSec: 40,
+        actualSec: 40,
+        targetHrMin: 135,
+        targetHrMax: 150,
+        avgHr: 140,
+        minHr: 133,
+        maxHr: 147,
+        avgPace: '8:55',
+        avgCadence: 173,
+        pctBelowZone: 5,
+        pctInZone: 95,
+        pctAboveZone: 0,
+        hrDriftPct: 1.2,
+      },
+      {
+        phaseIndex: 2,
+        phaseLabel: 'Stride 1',
+        plannedSec: 20,
+        actualSec: 20,
+        targetHrMin: null,
+        targetHrMax: null,
+        avgHr: 162,
+        minHr: 148,
+        maxHr: 168,
+        avgPace: '6:20',
+        avgCadence: 190,
+        pctBelowZone: null,
+        pctInZone: null,
+        pctAboveZone: null,
+        hrDriftPct: null,
+      },
+    ],
+  };
+
+  try {
+    setSheetsNote('Sending test run...');
+    await pushRunToSheet({ url: settings.sheetsUrl, token: settings.sheetsToken, run: testRun });
+    setSheetsNote('Test run & 2 segment rows written to Google Sheet!');
+    showToast('Test row written to Runs + Segments tabs!');
+  } catch (err) {
+    const msg = formatError(err);
+    setSheetsNote(`Test failed: ${msg}`);
+    showToast(msg, 4200);
+  }
+});
+
+// Post-Run Summary Modal Events
+dom.btnCloseRunSummary?.addEventListener('click', () => {
+  dom.modalRunSummary.classList.add('hidden');
+});
+
+dom.modalRunSummary?.addEventListener('click', (e) => {
+  if (e.target === dom.modalRunSummary) {
+    dom.modalRunSummary.classList.add('hidden');
+  }
+});
+
+dom.rpeChips?.addEventListener('click', (e) => {
+  const chip = e.target.closest('.rpe-chip');
+  if (!chip || !activeSummaryRun) return;
+  const val = chip.dataset.rpe;
+  activeSummaryRun.rpe = activeSummaryRun.rpe === val ? null : val;
+  dom.rpeChips.querySelectorAll('.rpe-chip').forEach((b) => {
+    b.classList.toggle('is-selected', b.dataset.rpe === activeSummaryRun.rpe);
+  });
+});
+
+dom.btnSyncRunNow?.addEventListener('click', async () => {
+  if (!activeSummaryRun) return;
+  activeSummaryRun.notes = dom.runSummaryNotes.value.trim();
+  runHistory = upsertRunRecord(activeSummaryRun);
+  renderRunHistory();
+
+  if (settings.sheetsUrl) {
+    await syncRunRecordToSheet(activeSummaryRun, { silent: false });
+  } else {
+    showToast('Saved locally. Configure Google Sheet URL in ⚙ Settings to sync.');
+  }
+});
+
+dom.btnCopyRunGemini?.addEventListener('click', async () => {
+  if (!activeSummaryRun) return;
+  activeSummaryRun.notes = dom.runSummaryNotes.value.trim();
+  try {
+    await navigator.clipboard?.writeText(formatRunForGeminiMarkdown(activeSummaryRun));
+    showToast('Copied run & segment summary for Gemini!');
+  } catch {
+    showToast('Could not copy to clipboard.');
+  }
+});
+
 dom.btnTestAudio.addEventListener('click', () => {
   notifications.testCue();
 });
@@ -1204,6 +1718,9 @@ dom.btnClearCache?.addEventListener('click', async () => {
 // =========================================================================
 
 engine.addEventListener('tick', (e) => {
+  if (e.detail.status === WORKOUT_STATUS.RUNNING) {
+    sessionLogger.recordTick(e.detail);
+  }
   renderWorkoutSnapshot(e.detail);
 });
 
@@ -1217,8 +1734,12 @@ engine.addEventListener('phaseWarning', (e) => {
   notifications.announceWarning(secondsRemaining, nextPhase);
 });
 
-engine.addEventListener('workoutComplete', () => {
+engine.addEventListener('workoutComplete', (e) => {
   notifications.announceComplete();
+  finalizeAndRecordRun({
+    totalElapsedSec: e.detail.totalElapsedSec,
+    autoSync: true,
+  });
 });
 
 notifications.onVisualCue((cue) => {
@@ -1262,11 +1783,18 @@ function init() {
   renderConnectionState();
   renderWorkoutSnapshot(engine.getSnapshot());
   loadDraftIntoEditor(getWorkoutById(activeWorkoutId));
+  renderRunHistory();
 
   appendBleLog(
-    `App v5 | scan=${settings.bleScanMode} | secure=${window.isSecureContext} | navigator.bluetooth=${Boolean(navigator.bluetooth)}`
+    `App v6 | scan=${settings.bleScanMode} | sheets=${Boolean(settings.sheetsUrl)} | secure=${window.isSecureContext} | ble=${Boolean(navigator.bluetooth)}`
   );
   appendBleLog(`UA: ${navigator.userAgent}`);
+
+  // Silently sync latest Plan tab & retry any offline pending runs on launch
+  if (settings.sheetsUrl && navigator.onLine !== false) {
+    syncPlanFromGoogleSheet({ silent: true });
+    retryPendingSyncs({ silent: true });
+  }
 
   // Register offline-capable relative Service Worker for PWA & GitHub Pages
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
