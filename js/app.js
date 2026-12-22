@@ -27,11 +27,11 @@ import {
   toPortableWorkoutJson,
   upsertWorkout,
   validateWorkout,
-} from './storage.js?v=3';
-import { WORKOUT_STATUS, WorkoutEngine, formatClock, getTotalDurationSec } from './workout-engine.js?v=3';
-import { BleManager, formatPaceMinPerMile } from './ble.js?v=3';
-import { TelemetrySimulator } from './simulator.js?v=3';
-import { NotificationManager } from './notifications.js?v=3';
+} from './storage.js?v=4';
+import { WORKOUT_STATUS, WorkoutEngine, formatClock, getTotalDurationSec } from './workout-engine.js?v=4';
+import { BleManager, formatPaceMinPerMile } from './ble.js?v=4';
+import { TelemetrySimulator } from './simulator.js?v=4';
+import { NotificationManager } from './notifications.js?v=4';
 
 // =========================================================================
 // App State & Core Services
@@ -128,6 +128,7 @@ const dom = {
   settingVoice: document.getElementById('setting-voice'),
   settingChime: document.getElementById('setting-chime'),
   settingWarning10: document.getElementById('setting-warning10'),
+  settingBleScan: document.getElementById('setting-ble-scan'),
   btnTestAudio: document.getElementById('btn-test-audio'),
   bleDebugLog: document.getElementById('ble-debug-log'),
   btnClearCache: document.getElementById('btn-clear-cache'),
@@ -244,6 +245,9 @@ function syncSettingsUI() {
   dom.settingVoice.checked = settings.voiceEnabled;
   dom.settingChime.checked = settings.chimeEnabled;
   dom.settingWarning10.checked = settings.warning10sEnabled;
+  if (dom.settingBleScan) {
+    dom.settingBleScan.value = settings.bleScanMode || 'garmin';
+  }
 
   const anyAudioOn = settings.voiceEnabled || settings.chimeEnabled;
   dom.btnMuteQuick.textContent = anyAudioOn ? 'Audio: On' : 'Audio: Mute';
@@ -1016,7 +1020,7 @@ dom.btnBleConnect.addEventListener('click', async () => {
     setDemoMode(false);
   }
   try {
-    await ble.connect();
+    await ble.connect({ scanMode: settings.bleScanMode || 'garmin' });
   } catch (err) {
     const msg = formatError(err);
     appendBleLog(`Connect caught: ${msg}`);
@@ -1168,6 +1172,11 @@ dom.settingWarning10.addEventListener('change', (e) => {
   updateAppSettings({ warning10sEnabled: e.target.checked });
 });
 
+dom.settingBleScan?.addEventListener('change', (e) => {
+  updateAppSettings({ bleScanMode: e.target.value });
+  appendBleLog(`BLE scan filter set to: ${e.target.value}`);
+});
+
 dom.btnTestAudio.addEventListener('click', () => {
   notifications.testCue();
 });
@@ -1253,7 +1262,7 @@ function init() {
   loadDraftIntoEditor(getWorkoutById(activeWorkoutId));
 
   appendBleLog(
-    `App v3 | secure=${window.isSecureContext} | navigator.bluetooth=${Boolean(navigator.bluetooth)} | requestDevice=${typeof navigator.bluetooth?.requestDevice}`
+    `App v4 | scan=${settings.bleScanMode} | secure=${window.isSecureContext} | navigator.bluetooth=${Boolean(navigator.bluetooth)}`
   );
   appendBleLog(`UA: ${navigator.userAgent}`);
 

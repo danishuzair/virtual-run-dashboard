@@ -38,6 +38,7 @@ export const DEFAULT_SETTINGS = {
   chimeEnabled: true,
   warning10sEnabled: true,
   wakeLockPreferred: true,
+  bleScanMode: 'garmin', // 'garmin' | 'fitness' | 'all'
 };
 
 export const DEFAULT_WORKOUTS = [
@@ -267,6 +268,9 @@ export function loadSettings() {
         parsed.wakeLockPreferred !== undefined
           ? Boolean(parsed.wakeLockPreferred)
           : DEFAULT_SETTINGS.wakeLockPreferred,
+      bleScanMode: ['garmin', 'fitness', 'all'].includes(parsed.bleScanMode)
+        ? parsed.bleScanMode
+        : DEFAULT_SETTINGS.bleScanMode,
     };
   } catch {
     return { ...DEFAULT_SETTINGS };

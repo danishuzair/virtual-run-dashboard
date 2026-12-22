@@ -1118,6 +1118,13 @@ input:focus-visible + .switch-track {
   padding: 11px 12px;
 }
 
+.setting-row--stack {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  cursor: default;
+}
+
 .setting-title {
   font-size: 0.92rem;
   font-weight: 700;

@@ -255,7 +255,7 @@ export class BleManager extends EventTarget {
     this.dispatchEvent(new CustomEvent('log', { detail: { entry, logs: this.logs } }));
   }
 
-  async connect() {
+  async connect({ scanMode = 'garmin' } = {}) {
     if (!BleManager.isSupported()) {
       const msg = 'Web Bluetooth is unavailable here. On iPhone, open this HTTPS URL in Bluefy.';
       this._log(`ERROR: ${msg}`);
@@ -263,18 +263,37 @@ export class BleManager extends EventTarget {
       throw new Error(msg);
     }
 
+    this._lastScanMode = scanMode;
     this._manualDisconnect = false;
     this._setStatus('connecting', 'Opening Bluetooth picker...');
-    this._log('Calling requestDevice(acceptAllDevices: true)...');
+
+    const optionalServices = [BLE_UUIDS.HR_SERVICE, BLE_UUIDS.RSC_SERVICE];
+    let requestOptions;
+    if (scanMode === 'all') {
+      requestOptions = { acceptAllDevices: true, optionalServices };
+    } else if (scanMode === 'fitness') {
+      requestOptions = {
+        filters: [
+          { services: [BLE_UUIDS.HR_SERVICE] },
+          { services: [BLE_UUIDS.RSC_SERVICE] },
+        ],
+        optionalServices,
+      };
+    } else {
+      // Default 'garmin': keeps the Bluefy picker focused on Forerunner / Garmin watches
+      requestOptions = {
+        filters: [
+          { namePrefix: 'Forerunner' },
+          { namePrefix: 'Garmin' },
+        ],
+        optionalServices,
+      };
+    }
+
+    this._log(`Calling requestDevice(mode=${scanMode})...`);
 
     try {
-      // `acceptAllDevices: true` + full lowercase 128-bit `optionalServices` is the most
-      // reliable strategy across Bluefy (iOS CoreBluetooth) and desktop Chrome/Edge,
-      // because Garmin Virtual Run often omits service UUIDs from filtered scan responses.
-      const device = await navigator.bluetooth.requestDevice({
-        acceptAllDevices: true,
-        optionalServices: [BLE_UUIDS.HR_SERVICE, BLE_UUIDS.RSC_SERVICE],
-      });
+      const device = await navigator.bluetooth.requestDevice(requestOptions);
 
       this._log(`Selected device: "${device.name || 'Unnamed'}" (id: ${device.id || 'n/a'})`);
       this._attachDevice(device);
@@ -311,7 +330,7 @@ export class BleManager extends EventTarget {
     }
 
     if (!this._device) {
-      return this.connect();
+      return this.connect({ scanMode: this._lastScanMode || 'garmin' });
     }
 
     this._manualDisconnect = false;
@@ -323,7 +342,7 @@ export class BleManager extends EventTarget {
       return this._device;
     } catch (err) {
       this._log(`Direct reconnect failed (${err?.message || err}); reopening device picker...`);
-      return this.connect();
+      return this.connect({ scanMode: this._lastScanMode || 'garmin' });
     }
   }
 
