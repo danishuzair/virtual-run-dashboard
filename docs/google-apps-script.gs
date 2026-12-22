@@ -1,34 +1,33 @@
+// =========================================================================
+// YOUR PRIVATE CONFIG — LEAVE THIS TOP BLOCK UNTOUCHED ON FUTURE UPDATES
+// =========================================================================
+const SECRET_TOKEN = 'CHANGE_ME_TO_YOUR_SECRET_PASSPHRASE';
+const INTERVALS_API_KEY = '';      // Optional: Intervals.icu -> Settings -> Developer Settings
+const INTERVALS_ATHLETE_ID = '0';  // '0' automatically targets your authenticated account
+
+// =========================================================================
+// ⬇⬇⬇ COPY & REPLACE EVERYTHING BELOW THIS LINE WHEN UPDATING ⬇⬇⬇
+// =========================================================================
+
 /**
  * Virtual Run Dashboard — Google Apps Script (3-Tab Closed-Loop Sync + Intervals.icu Auto-Sync)
  *
  * CORE SETUP (One-Time, ~2 minutes):
  * 1. Create a new Google Sheet (e.g., "Virtual Run Log & Plan").
- * 2. Click Extensions -> Apps Script.
- * 3. Delete any starter code, paste this entire file, and set SECRET_TOKEN below.
- * 4. Click Save, then Deploy -> New deployment -> Select type: Web app.
- *    - Execute as: Me
- *    - Who has access: Anyone
- * 5. Authorize permissions, copy the Web App URL (ends in /exec), and paste both
- *    the URL and your SECRET_TOKEN into the dashboard's Settings (gear icon).
+ * 2. Click Extensions -> Apps Script, paste this file, and set SECRET_TOKEN above.
+ * 3. Click Save, then Deploy -> New deployment -> Web app (Execute as: Me, Access: Anyone).
+ * 4. Copy the Web App URL (ends in /exec) into the dashboard's Settings (gear icon).
  *
  * OPTIONAL INTERVALS.ICU AUTO-SYNC (100% Free — past Garmin runs + future outdoor runs):
- * See docs/intervals-setup.md for the 2-minute setup:
- * 1. Paste your single static INTERVALS_API_KEY below (from Intervals.icu -> Settings -> Developer Settings).
+ * 1. Paste your static INTERVALS_API_KEY above (see docs/intervals-setup.md).
  * 2. Run `backfillIntervalsRuns` once to import past runs + lap splits.
- * 3. Run `setupDailyIntervalsTrigger` once to auto-sync future outdoor runs once a day (~9 PM).
+ * 3. Run `setupDailyIntervalsTrigger` once to auto-sync future outdoor runs daily (~9 PM).
  *
  * Tabs created automatically on first run:
  * - Runs     : 1 summary row per workout (indoor BLE + Intervals.icu Garmin outdoor)
  * - Segments : 1 row per phase/interval (Warm Up, Zone 2 Easy, Strides, or Garmin laps/intervals)
  * - Plan     : Flat table of upcoming workouts (editable by you or Gemini)
  */
-
-const SECRET_TOKEN = 'CHANGE_ME_TO_YOUR_SECRET_PASSPHRASE';
-
-// Optional: Paste your static API key from https://intervals.icu/ -> Settings -> Developer Settings
-// (Connect Garmin Connect directly inside Intervals.icu for full raw HR/pace/lap API data.)
-const INTERVALS_API_KEY = '';
-const INTERVALS_ATHLETE_ID = '0'; // '0' automatically targets your authenticated account
 
 const SHEET_NAMES = {
   RUNS: 'Runs',
