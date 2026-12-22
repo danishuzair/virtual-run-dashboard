@@ -4,20 +4,20 @@
  * while still working fully offline on a treadmill.
  */
 
-const CACHE_NAME = 'virtual-run-dashboard-v7';
+const CACHE_NAME = 'virtual-run-dashboard-v8';
 
 const PRECACHE_ASSETS = [
   './',
   './index.html',
-  './css/styles.css?v=7',
-  './js/app.js?v=7',
-  './js/ble.js?v=7',
-  './js/workout-engine.js?v=7',
-  './js/storage.js?v=7',
-  './js/notifications.js?v=7',
-  './js/simulator.js?v=7',
-  './js/session-logger.js?v=7',
-  './js/sheets-sync.js?v=7',
+  './css/styles.css?v=8',
+  './js/app.js?v=8',
+  './js/ble.js?v=8',
+  './js/workout-engine.js?v=8',
+  './js/storage.js?v=8',
+  './js/notifications.js?v=8',
+  './js/simulator.js?v=8',
+  './js/session-logger.js?v=8',
+  './js/sheets-sync.js?v=8',
   './manifest.json',
   './icons/icon.svg',
   './icons/icon-192.png',

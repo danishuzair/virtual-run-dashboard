@@ -20,24 +20,28 @@ import {
   deleteWorkout,
   generateWorkoutId,
   loadActiveWorkoutId,
+  loadCompletedWorkouts,
   loadRunHistory,
   loadSettings,
   loadWorkouts,
+  mergeCompletedWorkouts,
   mergeSheetWorkouts,
+  normalizeWorkoutKey,
   resetDefaultWorkouts,
   saveActiveWorkoutId,
   saveSettings,
+  setWorkoutCompleted,
   toPortableWorkoutJson,
   upsertRunRecord,
   upsertWorkout,
   validateWorkout,
-} from './storage.js?v=7';
-import { WORKOUT_STATUS, WorkoutEngine, formatClock, getTotalDurationSec } from './workout-engine.js?v=7';
-import { BleManager, formatPaceMinPerMile } from './ble.js?v=7';
-import { TelemetrySimulator } from './simulator.js?v=7';
-import { NotificationManager } from './notifications.js?v=7';
-import { SessionLogger, formatRunForGeminiMarkdown } from './session-logger.js?v=7';
-import { fetchPlanFromSheet, pingSheet, pushRunToSheet } from './sheets-sync.js?v=7';
+} from './storage.js?v=8';
+import { WORKOUT_STATUS, WorkoutEngine, formatClock, getTotalDurationSec } from './workout-engine.js?v=8';
+import { BleManager, formatPaceMinPerMile } from './ble.js?v=8';
+import { TelemetrySimulator } from './simulator.js?v=8';
+import { NotificationManager } from './notifications.js?v=8';
+import { SessionLogger, formatRunForGeminiMarkdown } from './session-logger.js?v=8';
+import { fetchPlanFromSheet, pingSheet, pushRunToSheet } from './sheets-sync.js?v=8';
 
 // =========================================================================
 // App State & Core Services
@@ -45,10 +49,12 @@ import { fetchPlanFromSheet, pingSheet, pushRunToSheet } from './sheets-sync.js?
 
 let workouts = loadWorkouts();
 let runHistory = loadRunHistory();
+let completedWorkouts = loadCompletedWorkouts();
 let activeWorkoutId = loadActiveWorkoutId(workouts);
 let settings = loadSettings();
 let draftWorkout = null;
 let activeSummaryRun = null;
+let pendingAutoAdvanceId = null;
 let demoModeEnabled = false;
 let latestTelemetry = { hr: null, paceSecPerMile: null, speedMps: null, cadence: null, source: null };
 let wakeLockSentinel = null;
@@ -146,6 +152,7 @@ const dom = {
   settingSheetsToken: document.getElementById('setting-sheets-token'),
   settingAutoSync: document.getElementById('setting-auto-sync'),
   settingLogDemo: document.getElementById('setting-log-demo'),
+  settingHideCompleted: document.getElementById('setting-hide-completed'),
   btnTestSheets: document.getElementById('btn-test-sheets'),
   btnSendTestRun: document.getElementById('btn-send-test-run'),
   sheetsStatusNote: document.getElementById('sheets-status-note'),
@@ -174,6 +181,27 @@ const dom = {
 
 function getWorkoutById(id) {
   return workouts.find((w) => w.id === id) || workouts[0] || null;
+}
+
+function getCompletedDate(workout) {
+  if (!workout) return null;
+  return completedWorkouts[normalizeWorkoutKey(workout.name)] || null;
+}
+
+function isWorkoutCompleted(workout) {
+  return Boolean(getCompletedDate(workout));
+}
+
+function findNextUncompletedWorkout(afterWorkoutId = null) {
+  if (!workouts.length) return null;
+  const startIdx = afterWorkoutId ? workouts.findIndex((w) => w.id === afterWorkoutId) : -1;
+  // Prefer the next uncompleted workout in weekly order after the just-completed one
+  if (startIdx >= 0) {
+    for (let i = startIdx + 1; i < workouts.length; i++) {
+      if (!isWorkoutCompleted(workouts[i])) return workouts[i];
+    }
+  }
+  return workouts.find((w) => !isWorkoutCompleted(w)) || null;
 }
 
 function cloneWorkout(workout) {
@@ -288,6 +316,9 @@ function syncSettingsUI() {
   if (dom.settingSheetsToken) dom.settingSheetsToken.value = settings.sheetsToken || '';
   if (dom.settingAutoSync) dom.settingAutoSync.checked = Boolean(settings.autoSyncRuns);
   if (dom.settingLogDemo) dom.settingLogDemo.checked = Boolean(settings.logDemoRuns);
+  if (dom.settingHideCompleted) {
+    dom.settingHideCompleted.checked = Boolean(settings.hideCompletedWorkouts);
+  }
 
   const anyAudioOn = settings.voiceEnabled || settings.chimeEnabled;
   dom.btnMuteQuick.textContent = anyAudioOn ? 'Audio: On' : 'Audio: Mute';
@@ -497,10 +528,27 @@ function setDemoMode(enabled) {
 
 function populateWorkoutSelector() {
   dom.selectWorkout.innerHTML = '';
-  for (const w of workouts) {
+
+  const uncompleted = workouts.filter((w) => !isWorkoutCompleted(w));
+  const completed = workouts.filter((w) => isWorkoutCompleted(w));
+
+  let visibleList;
+  if (settings.hideCompletedWorkouts && uncompleted.length > 0) {
+    visibleList = [...uncompleted];
+    // Always keep currently active workout selectable if user explicitly loaded a completed one
+    const activeObj = getWorkoutById(activeWorkoutId);
+    if (activeObj && !visibleList.some((w) => w.id === activeObj.id)) {
+      visibleList.push(activeObj);
+    }
+  } else {
+    visibleList = [...uncompleted, ...completed];
+  }
+
+  for (const w of visibleList) {
     const opt = document.createElement('option');
     opt.value = w.id;
-    opt.textContent = `${w.name} (${formatClock(getTotalDurationSec(w))})`;
+    const prefix = isWorkoutCompleted(w) ? '✓ ' : '';
+    opt.textContent = `${prefix}${w.name} (${formatClock(getTotalDurationSec(w))})`;
     if (w.id === activeWorkoutId) opt.selected = true;
     dom.selectWorkout.appendChild(opt);
   }
@@ -618,9 +666,10 @@ function renderWorkoutList() {
   for (const w of workouts) {
     const totalSec = getTotalDurationSec(w);
     const isActive = w.id === activeWorkoutId;
+    const doneDate = getCompletedDate(w);
 
     const card = document.createElement('div');
-    card.className = `workout-item${isActive ? ' is-selected' : ''}`;
+    card.className = `workout-item${isActive ? ' is-selected' : ''}${doneDate ? ' is-completed' : ''}`;
 
     const top = document.createElement('div');
     top.className = 'workout-item-top';
@@ -634,6 +683,12 @@ function renderWorkoutList() {
       tag.className = 'origin-badge';
       tag.textContent = 'Sheet';
       nameEl.appendChild(tag);
+    }
+    if (doneDate) {
+      const doneTag = document.createElement('span');
+      doneTag.className = 'done-badge';
+      doneTag.textContent = `✓ Done (${doneDate})`;
+      nameEl.appendChild(doneTag);
     }
 
     const metaEl = document.createElement('div');
@@ -710,7 +765,25 @@ function renderWorkoutList() {
       showToast(`Deleted "${w.name}".`);
     });
 
-    actions.append(btnUse, btnEdit, btnDup, btnDel);
+    const btnToggleDone = document.createElement('button');
+    btnToggleDone.type = 'button';
+    btnToggleDone.className = 'btn btn-sm btn-ghost';
+    btnToggleDone.textContent = doneDate ? 'Undo ✓' : 'Mark ✓';
+    btnToggleDone.addEventListener('click', () => {
+      const nextDone = !doneDate;
+      completedWorkouts = setWorkoutCompleted(w.name, nextDone);
+      if (nextDone && activeWorkoutId === w.id && settings.hideCompletedWorkouts) {
+        const nextW = findNextUncompletedWorkout(w.id);
+        if (nextW && engine.status === WORKOUT_STATUS.IDLE) {
+          selectActiveWorkout(nextW.id);
+        }
+      }
+      populateWorkoutSelector();
+      renderWorkoutList();
+      showToast(nextDone ? `Marked "${w.name}" as done.` : `Marked "${w.name}" as upcoming.`);
+    });
+
+    actions.append(btnUse, btnToggleDone, btnEdit, btnDup, btnDel);
     card.append(top, miniBar, actions);
     dom.workoutList.appendChild(card);
   }
@@ -1134,8 +1207,21 @@ async function syncPlanFromGoogleSheet({ silent = false } = {}) {
     }
 
     workouts = mergeSheetWorkouts(res.workouts);
-    if (!workouts.some((w) => w.id === activeWorkoutId)) {
-      activeWorkoutId = workouts[0].id;
+    if (res.completedWorkouts && Object.keys(res.completedWorkouts).length > 0) {
+      completedWorkouts = mergeCompletedWorkouts(res.completedWorkouts);
+    }
+
+    const currentActive = getWorkoutById(activeWorkoutId);
+    const needsNext =
+      !currentActive ||
+      !workouts.some((w) => w.id === activeWorkoutId) ||
+      (settings.hideCompletedWorkouts &&
+        isWorkoutCompleted(currentActive) &&
+        engine.status === WORKOUT_STATUS.IDLE);
+
+    if (needsNext) {
+      const nextUncompleted = findNextUncompletedWorkout();
+      activeWorkoutId = (nextUncompleted || workouts[0]).id;
       saveActiveWorkoutId(activeWorkoutId);
     }
     if (engine.status === WORKOUT_STATUS.IDLE) {
@@ -1223,11 +1309,24 @@ function openRunSummaryModal(run) {
   dom.modalRunSummary.classList.remove('hidden');
 }
 
-function finalizeAndRecordRun({ totalElapsedSec, autoSync = true }) {
+function finalizeAndRecordRun({ totalElapsedSec, autoSync = true, isFullCompletion = false }) {
   const run = sessionLogger.finalizeSession({ totalElapsedSec });
   if (!run) return null;
 
   runHistory = upsertRunRecord(run);
+  pendingAutoAdvanceId = null;
+
+  // Mark workout done on full completion (skipping Demo runs unless logDemoRuns is enabled)
+  if (isFullCompletion && (run.source !== 'sim' || settings.logDemoRuns)) {
+    completedWorkouts = setWorkoutCompleted(run.workoutName, true, run.date);
+    const nextW = findNextUncompletedWorkout(run.workoutId);
+    if (nextW && nextW.id !== run.workoutId) {
+      pendingAutoAdvanceId = nextW.id;
+    }
+    populateWorkoutSelector();
+    renderWorkoutList();
+  }
+
   renderRunHistory();
   openRunSummaryModal(run);
 
@@ -1235,6 +1334,18 @@ function finalizeAndRecordRun({ totalElapsedSec, autoSync = true }) {
     syncRunRecordToSheet(run, { silent: true });
   }
   return run;
+}
+
+function closeRunSummaryModal() {
+  dom.modalRunSummary.classList.add('hidden');
+  if (pendingAutoAdvanceId && engine.status === WORKOUT_STATUS.COMPLETED) {
+    const nextW = getWorkoutById(pendingAutoAdvanceId);
+    pendingAutoAdvanceId = null;
+    if (nextW) {
+      selectActiveWorkout(nextW.id);
+      showToast(`Next up: ${nextW.name}`);
+    }
+  }
 }
 
 function renderRunHistory() {
@@ -1556,6 +1667,16 @@ dom.settingLogDemo?.addEventListener('change', (e) => {
   updateAppSettings({ logDemoRuns: e.target.checked });
 });
 
+dom.settingHideCompleted?.addEventListener('change', (e) => {
+  updateAppSettings({ hideCompletedWorkouts: e.target.checked });
+  if (e.target.checked && isWorkoutCompleted(getWorkoutById(activeWorkoutId)) && engine.status === WORKOUT_STATUS.IDLE) {
+    const nextW = findNextUncompletedWorkout(activeWorkoutId);
+    if (nextW) selectActiveWorkout(nextW.id);
+  }
+  populateWorkoutSelector();
+  renderWorkoutList();
+});
+
 dom.btnTestSheets?.addEventListener('click', async () => {
   updateAppSettings({
     sheetsUrl: dom.settingSheetsUrl.value.trim(),
@@ -1650,12 +1771,12 @@ dom.btnSendTestRun?.addEventListener('click', async () => {
 
 // Post-Run Summary Modal Events
 dom.btnCloseRunSummary?.addEventListener('click', () => {
-  dom.modalRunSummary.classList.add('hidden');
+  closeRunSummaryModal();
 });
 
 dom.modalRunSummary?.addEventListener('click', (e) => {
   if (e.target === dom.modalRunSummary) {
-    dom.modalRunSummary.classList.add('hidden');
+    closeRunSummaryModal();
   }
 });
 
@@ -1739,6 +1860,7 @@ engine.addEventListener('workoutComplete', (e) => {
   finalizeAndRecordRun({
     totalElapsedSec: e.detail.totalElapsedSec,
     autoSync: true,
+    isFullCompletion: true,
   });
 });
 
@@ -1776,6 +1898,16 @@ simulator.addEventListener('telemetry', (e) => {
 // =========================================================================
 
 function init() {
+  // On launch, auto-select the next uncompleted workout if the saved active one is already done
+  if (settings.hideCompletedWorkouts && isWorkoutCompleted(getWorkoutById(activeWorkoutId))) {
+    const nextW = findNextUncompletedWorkout(activeWorkoutId);
+    if (nextW) {
+      activeWorkoutId = nextW.id;
+      saveActiveWorkoutId(activeWorkoutId);
+      engine.loadWorkout(nextW);
+    }
+  }
+
   populateWorkoutSelector();
   renderPresetChips();
   syncSettingsUI();
@@ -1786,7 +1918,7 @@ function init() {
   renderRunHistory();
 
   appendBleLog(
-    `App v7 | scan=${settings.bleScanMode} | sheets=${Boolean(settings.sheetsUrl)} | secure=${window.isSecureContext} | ble=${Boolean(navigator.bluetooth)}`
+    `App v8 | scan=${settings.bleScanMode} | sheets=${Boolean(settings.sheetsUrl)} | secure=${window.isSecureContext} | ble=${Boolean(navigator.bluetooth)}`
   );
   appendBleLog(`UA: ${navigator.userAgent}`);
 

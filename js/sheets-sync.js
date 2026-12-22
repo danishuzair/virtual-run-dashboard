@@ -6,7 +6,7 @@
  * making direct browser-to-Sheets sync reliable in Bluefy on iOS and Chrome.
  */
 
-import { validateWorkout } from './storage.js?v=7';
+import { validateWorkout } from './storage.js?v=8';
 
 function normalizeUrl(rawUrl) {
   const trimmed = String(rawUrl || '').trim();
@@ -107,5 +107,9 @@ export async function fetchPlanFromSheet({ url, token = '' }) {
   return {
     sheetName: data.sheetName || 'Google Sheet',
     workouts,
+    completedWorkouts:
+      data.completedWorkouts && typeof data.completedWorkouts === 'object'
+        ? data.completedWorkouts
+        : {},
   };
 }

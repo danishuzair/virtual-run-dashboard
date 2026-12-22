@@ -11,6 +11,7 @@ const STORAGE_KEYS = {
   ACTIVE_WORKOUT_ID: 'vrd_v1_active_workout_id',
   SETTINGS: 'vrd_v1_settings',
   RUN_HISTORY: 'vrd_v1_run_history',
+  COMPLETED_WORKOUTS: 'vrd_v1_completed_workouts',
 };
 
 export const PHASE_COLORS = [
@@ -44,6 +45,7 @@ export const DEFAULT_SETTINGS = {
   sheetsToken: '',
   autoSyncRuns: true,
   logDemoRuns: false,
+  hideCompletedWorkouts: true,
 };
 
 export const DEFAULT_WORKOUTS = [
@@ -291,6 +293,60 @@ export function deleteRunRecord(runId) {
   return saveRunHistory(next);
 }
 
+export function normalizeWorkoutKey(name) {
+  return String(name || '').trim().toLowerCase();
+}
+
+export function loadCompletedWorkouts() {
+  const store = getStorage();
+  if (!store) return {};
+  try {
+    const raw = store.getItem(STORAGE_KEYS.COMPLETED_WORKOUTS);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveCompletedWorkouts(map) {
+  const store = getStorage();
+  const clean = map && typeof map === 'object' ? map : {};
+  if (store) {
+    store.setItem(STORAGE_KEYS.COMPLETED_WORKOUTS, JSON.stringify(clean));
+  }
+  return clean;
+}
+
+export function setWorkoutCompleted(workoutName, completed, dateStr = null) {
+  const key = normalizeWorkoutKey(workoutName);
+  if (!key) return loadCompletedWorkouts();
+  const map = loadCompletedWorkouts();
+  if (completed) {
+    const now = new Date();
+    const today =
+      dateStr ||
+      `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    map[key] = today;
+  } else {
+    delete map[key];
+  }
+  return saveCompletedWorkouts(map);
+}
+
+export function mergeCompletedWorkouts(remoteMap) {
+  if (!remoteMap || typeof remoteMap !== 'object') return loadCompletedWorkouts();
+  const map = loadCompletedWorkouts();
+  for (const [name, dateStr] of Object.entries(remoteMap)) {
+    const key = normalizeWorkoutKey(name);
+    if (key && dateStr) {
+      map[key] = String(dateStr);
+    }
+  }
+  return saveCompletedWorkouts(map);
+}
+
 export function loadActiveWorkoutId(workouts = loadWorkouts()) {
   const store = getStorage();
   const savedId = store ? store.getItem(STORAGE_KEYS.ACTIVE_WORKOUT_ID) : null;
@@ -335,6 +391,10 @@ export function loadSettings() {
         parsed.autoSyncRuns !== undefined ? Boolean(parsed.autoSyncRuns) : DEFAULT_SETTINGS.autoSyncRuns,
       logDemoRuns:
         parsed.logDemoRuns !== undefined ? Boolean(parsed.logDemoRuns) : DEFAULT_SETTINGS.logDemoRuns,
+      hideCompletedWorkouts:
+        parsed.hideCompletedWorkouts !== undefined
+          ? Boolean(parsed.hideCompletedWorkouts)
+          : DEFAULT_SETTINGS.hideCompletedWorkouts,
     };
   } catch {
     return { ...DEFAULT_SETTINGS };

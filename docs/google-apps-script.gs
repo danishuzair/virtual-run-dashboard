@@ -342,6 +342,45 @@ function upsertRun(runsSheet, segsSheet, run) {
 // Web App Endpoints (Dashboard <-> Google Sheet)
 // =========================================================================
 
+function readCompletedWorkoutMap(runsSheet, planSheet) {
+  const completed = {};
+
+  // 1. Any non-demo workout logged in the Runs tab counts as completed
+  const lastRunRow = runsSheet.getLastRow();
+  if (lastRunRow >= 2) {
+    // Col 2=date, Col 4=workout_name, Col 5=source
+    const rows = runsSheet.getRange(2, 2, lastRunRow - 1, 4).getValues();
+    for (let i = 0; i < rows.length; i++) {
+      const rawDate = rows[i][0];
+      const dateStr =
+        rawDate instanceof Date
+          ? Utilities.formatDate(rawDate, Session.getScriptTimeZone(), 'yyyy-MM-dd')
+          : String(rawDate || '').slice(0, 10);
+      const name = String(rows[i][2] || '').trim();
+      const source = String(rows[i][3] || '').trim().toLowerCase();
+      if (name && source !== 'sim') {
+        completed[name] = dateStr || 'done';
+      }
+    }
+  }
+
+  // 2. Also honor an optional 8th "status" column in Plan if someone marks "done" / "completed"
+  const lastPlanRow = planSheet.getLastRow();
+  const lastPlanCol = planSheet.getLastColumn();
+  if (lastPlanRow >= 2 && lastPlanCol >= 8) {
+    const planRows = planSheet.getRange(2, 1, lastPlanRow - 1, 8).getValues();
+    for (let i = 0; i < planRows.length; i++) {
+      const name = String(planRows[i][0] || '').trim();
+      const status = String(planRows[i][7] || '').trim().toLowerCase();
+      if (name && (status === 'done' || status === 'completed' || status === 'yes')) {
+        if (!completed[name]) completed[name] = 'done';
+      }
+    }
+  }
+
+  return completed;
+}
+
 function doGet(e) {
   try {
     const params = (e && e.parameter) || {};
@@ -350,7 +389,7 @@ function doGet(e) {
     }
 
     const ss = SpreadsheetApp.getActiveSpreadsheet();
-    const { planSheet } = ensureAllTabs(ss);
+    const { runsSheet, planSheet } = ensureAllTabs(ss);
     const action = String(params.action || 'getPlan');
 
     if (action === 'ping') {
@@ -359,10 +398,12 @@ function doGet(e) {
 
     if (action === 'getPlan') {
       const workouts = readPlanWorkouts(planSheet);
+      const completedWorkouts = readCompletedWorkoutMap(runsSheet, planSheet);
       return jsonOut({
         ok: true,
         sheetName: ss.getName(),
         workouts: workouts,
+        completedWorkouts: completedWorkouts,
       });
     }
 

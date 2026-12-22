@@ -8,8 +8,8 @@
  * - HR Drift (Aerobic Decoupling %) comparing first-half vs second-half efficiency
  */
 
-import { METERS_PER_MILE, formatPaceMinPerMile } from './ble.js?v=7';
-import { formatClock } from './workout-engine.js?v=7';
+import { METERS_PER_MILE, formatPaceMinPerMile } from './ble.js?v=8';
+import { formatClock } from './workout-engine.js?v=8';
 
 const MIN_SAMPLES_FOR_DRIFT = 10;
 const MIN_MOVING_SPEED_MPS = 0.4;
