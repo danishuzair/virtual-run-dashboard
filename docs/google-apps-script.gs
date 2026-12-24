@@ -53,6 +53,7 @@ const RUNS_HEADERS = [
   'hr_drift_pct',
   'rpe',
   'notes',
+  'distance_mi',
 ];
 
 const SEGMENTS_HEADERS = [
@@ -74,6 +75,7 @@ const SEGMENTS_HEADERS = [
   'pct_in_zone',
   'pct_above_zone',
   'hr_drift_pct',
+  'distance_mi',
 ];
 
 const PLAN_HEADERS = [
@@ -111,6 +113,13 @@ function getOrCreateSheet(ss, name, headers) {
     sheet.appendRow(headers);
     sheet.setFrozenRows(1);
     sheet.getRange(1, 1, 1, headers.length).setFontWeight('bold');
+  } else if (sheet.getLastColumn() < headers.length) {
+    // Non-destructively append any newly added trailing headers (e.g. distance_mi)
+    const startCol = sheet.getLastColumn() + 1;
+    const missing = headers.slice(startCol - 1);
+    if (missing.length > 0) {
+      sheet.getRange(1, startCol, 1, missing.length).setValues([missing]).setFontWeight('bold');
+    }
   }
   return sheet;
 }
@@ -279,6 +288,7 @@ function upsertRun(runsSheet, segsSheet, run) {
     fmtCell(run.hrDriftPct),
     fmtCell(run.rpe),
     fmtCell(run.notes),
+    fmtCell(run.distanceMi),
   ];
 
   let updated = false;
@@ -328,6 +338,7 @@ function upsertRun(runsSheet, segsSheet, run) {
       fmtCell(s.pctInZone),
       fmtCell(s.pctAboveZone),
       fmtCell(s.hrDriftPct),
+      fmtCell(s.distanceMi),
     ]);
     segsSheet
       .getRange(segsSheet.getLastRow() + 1, 1, segRows.length, SEGMENTS_HEADERS.length)
@@ -560,6 +571,7 @@ function buildRunPayloadFromIntervals(detail) {
       pctInZone: null,
       pctAboveZone: null,
       hrDriftPct: round1OrNull(lap.decoupling),
+      distanceMi: lap.distance ? Math.round((lap.distance / METERS_PER_MILE) * 100) / 100 : null,
     };
   });
 
@@ -571,6 +583,7 @@ function buildRunPayloadFromIntervals(detail) {
     source: isIndoor ? 'garmin_indoor' : 'garmin_outdoor',
     durationSec: durationSec,
     durationFmt: formatClock(durationSec),
+    distanceMi: detail.distance ? Math.round((detail.distance / METERS_PER_MILE) * 100) / 100 : null,
     avgHr: detail.average_heartrate ? Math.round(detail.average_heartrate) : null,
     maxHr: detail.max_heartrate ? Math.round(detail.max_heartrate) : null,
     avgPace: formatPaceFromMps(detail.average_speed),

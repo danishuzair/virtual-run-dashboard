@@ -35,13 +35,13 @@ import {
   upsertRunRecord,
   upsertWorkout,
   validateWorkout,
-} from './storage.js?v=8';
-import { WORKOUT_STATUS, WorkoutEngine, formatClock, getTotalDurationSec } from './workout-engine.js?v=8';
-import { BleManager, formatPaceMinPerMile } from './ble.js?v=8';
-import { TelemetrySimulator } from './simulator.js?v=8';
-import { NotificationManager } from './notifications.js?v=8';
-import { SessionLogger, formatRunForGeminiMarkdown } from './session-logger.js?v=8';
-import { fetchPlanFromSheet, pingSheet, pushRunToSheet } from './sheets-sync.js?v=8';
+} from './storage.js?v=9';
+import { WORKOUT_STATUS, WorkoutEngine, formatClock, getTotalDurationSec } from './workout-engine.js?v=9';
+import { BleManager, formatPaceMinPerMile } from './ble.js?v=9';
+import { TelemetrySimulator } from './simulator.js?v=9';
+import { NotificationManager } from './notifications.js?v=9';
+import { SessionLogger, formatRunForGeminiMarkdown } from './session-logger.js?v=9';
+import { fetchPlanFromSheet, pingSheet, pushRunToSheet } from './sheets-sync.js?v=9';
 
 // =========================================================================
 // App State & Core Services
@@ -61,6 +61,14 @@ let wakeLockSentinel = null;
 let wakeLockWanted = false;
 let flashTimerId = null;
 let toastTimerId = null;
+
+// Watch-motion auto start/pause tracker (used only when settings.autoMotionPause is ON)
+const motionState = {
+  movingSinceMs: null,
+  stoppedSinceMs: null,
+  autoPaused: false,
+  lastRscAtMs: null,
+};
 
 const telemetrySubscribers = new Set();
 
@@ -153,6 +161,7 @@ const dom = {
   settingAutoSync: document.getElementById('setting-auto-sync'),
   settingLogDemo: document.getElementById('setting-log-demo'),
   settingHideCompleted: document.getElementById('setting-hide-completed'),
+  settingAutoMotion: document.getElementById('setting-auto-motion'),
   btnTestSheets: document.getElementById('btn-test-sheets'),
   btnSendTestRun: document.getElementById('btn-send-test-run'),
   sheetsStatusNote: document.getElementById('sheets-status-note'),
@@ -319,6 +328,9 @@ function syncSettingsUI() {
   if (dom.settingHideCompleted) {
     dom.settingHideCompleted.checked = Boolean(settings.hideCompletedWorkouts);
   }
+  if (dom.settingAutoMotion) {
+    dom.settingAutoMotion.checked = Boolean(settings.autoMotionPause);
+  }
 
   const anyAudioOn = settings.voiceEnabled || settings.chimeEnabled;
   dom.btnMuteQuick.textContent = anyAudioOn ? 'Audio: On' : 'Audio: Mute';
@@ -456,6 +468,9 @@ function handleIncomingTelemetry(sample) {
   if (engine.status === WORKOUT_STATUS.RUNNING) {
     sessionLogger.recordTelemetry(sample, engine.getSnapshot());
   }
+  if (sample.source === 'ble') {
+    handleWatchMotionAutomation(sample);
+  }
   renderTelemetry();
 
   for (const subscriber of telemetrySubscribers) {
@@ -463,6 +478,62 @@ function handleIncomingTelemetry(sample) {
       subscriber(sample);
     } catch {
       // Keep external plugin subscribers isolated.
+    }
+  }
+}
+
+function resetMotionState() {
+  motionState.movingSinceMs = null;
+  motionState.stoppedSinceMs = null;
+  motionState.autoPaused = false;
+  motionState.lastRscAtMs = null;
+}
+
+function handleWatchMotionAutomation(sample) {
+  if (!settings.autoMotionPause || demoModeEnabled || ble.status !== 'connected') return;
+  if (sample.speedMps === null && sample.cadence === null) return;
+
+  const now = sample.timestamp || Date.now();
+  motionState.lastRscAtMs = now;
+
+  const isMoving =
+    (sample.speedMps !== null && sample.speedMps >= 1.2) ||
+    (sample.cadence !== null && sample.cadence >= 120);
+  const isStopped =
+    (sample.speedMps === null || sample.speedMps < 0.4) &&
+    (sample.cadence === null || sample.cadence < 60);
+
+  if (isMoving) {
+    motionState.stoppedSinceMs = null;
+    if (motionState.movingSinceMs === null) motionState.movingSinceMs = now;
+    const movingForMs = now - motionState.movingSinceMs;
+
+    if (engine.status === WORKOUT_STATUS.IDLE && movingForMs >= 3000) {
+      if (settings.wakeLockPreferred && isWakeLockSupported() && !wakeLockSentinel) {
+        requestWakeLock(true);
+      }
+      sessionLogger.startSession(engine.workout, 'ble');
+      engine.start();
+      motionState.autoPaused = false;
+      showToast('Auto-started from watch motion.');
+    } else if (
+      engine.status === WORKOUT_STATUS.PAUSED &&
+      motionState.autoPaused &&
+      movingForMs >= 2000
+    ) {
+      motionState.autoPaused = false;
+      engine.resume();
+      showToast('Auto-resumed from watch motion.');
+    }
+  } else if (isStopped) {
+    motionState.movingSinceMs = null;
+    if (motionState.stoppedSinceMs === null) motionState.stoppedSinceMs = now;
+    const stoppedForMs = now - motionState.stoppedSinceMs;
+
+    if (engine.status === WORKOUT_STATUS.RUNNING && stoppedForMs >= 5000) {
+      motionState.autoPaused = true;
+      engine.pause();
+      showToast('Auto-paused (watch stopped).');
     }
   }
 }
@@ -485,11 +556,16 @@ function renderTelemetry() {
   dom.hrZonePill.textContent = hrEval.pill;
   dom.hrZoneFeedback.textContent = hrEval.feedback;
 
-  // Pace (min/mi)
+  // Pace (min/mi) + live distance readout when running
   dom.metricPace.textContent = formatPaceMinPerMile(paceSecPerMile);
+  const liveDist = sessionLogger.isActive ? sessionLogger.liveDistanceMi : 0;
+  const distSuffix = liveDist > 0 ? ` • ${liveDist.toFixed(2)} mi` : '';
+
   if (speedMps !== null && speedMps !== undefined && speedMps >= 0.4) {
     const mph = (speedMps * 2.236936).toFixed(1);
-    dom.metricSpeedSub.textContent = `${mph} mph`;
+    dom.metricSpeedSub.textContent = `${mph} mph${distSuffix}`;
+  } else if (liveDist > 0) {
+    dom.metricSpeedSub.textContent = `${liveDist.toFixed(2)} mi`;
   } else if (demoModeEnabled) {
     dom.metricSpeedSub.textContent = 'Simulated';
   } else if (ble.status === 'connected' && !ble.hasRsc) {
@@ -1269,8 +1345,8 @@ function openRunSummaryModal(run) {
 
   const statItems = [
     { lbl: 'Duration', val: run.durationFmt || '0:00' },
-    { lbl: 'Avg HR', val: run.avgHr ? `${run.avgHr}` : '--' },
-    { lbl: 'Max HR', val: run.maxHr ? `${run.maxHr}` : '--' },
+    { lbl: 'Distance', val: run.distanceMi ? `${run.distanceMi} mi` : '--' },
+    { lbl: 'Avg / Max HR', val: run.avgHr ? `${run.avgHr}/${run.maxHr ?? '--'}` : '--' },
     { lbl: 'Avg Pace', val: run.avgPace || '--:--' },
     { lbl: 'In Zone', val: run.pctInZone !== null && run.pctInZone !== undefined ? `${run.pctInZone}%` : '—' },
     { lbl: 'HR Drift', val: run.hrDriftPct !== null && run.hrDriftPct !== undefined ? `${run.hrDriftPct}%` : '—' },
@@ -1292,6 +1368,7 @@ function openRunSummaryModal(run) {
     const right = document.createElement('span');
     right.className = 'summary-seg-vals';
     const parts = [];
+    if (seg.distanceMi) parts.push(`${seg.distanceMi} mi`);
     if (seg.avgHr) parts.push(`${seg.avgHr} bpm`);
     if (seg.avgPace) parts.push(seg.avgPace);
     if (seg.pctInZone !== null && seg.pctInZone !== undefined) parts.push(`${seg.pctInZone}% Z`);
@@ -1398,11 +1475,13 @@ function renderRunHistory() {
 
     const metrics = document.createElement('div');
     metrics.className = 'history-metrics';
-    const pieces = [
+    const pieces = [];
+    if (run.distanceMi) pieces.push(`${run.distanceMi} mi`);
+    pieces.push(
       `HR ${run.avgHr ?? '--'}/${run.maxHr ?? '--'}`,
       `Pace ${run.avgPace || '--:--'}`,
-      `Cad ${run.avgCadence ?? '--'}`,
-    ];
+      `Cad ${run.avgCadence ?? '--'}`
+    );
     if (run.pctInZone !== null && run.pctInZone !== undefined) pieces.push(`${run.pctInZone}% in zone`);
     if (run.hrDriftPct !== null && run.hrDriftPct !== undefined) pieces.push(`Drift ${run.hrDriftPct}%`);
     metrics.textContent = pieces.join(' • ');
@@ -1469,7 +1548,10 @@ dom.selectWorkout.addEventListener('change', (e) => {
 // BLE & Demo controls
 dom.btnBleConnect.addEventListener('click', async () => {
   appendBleLog('Connect Watch tapped.');
+  // Pre-unlock iOS audio during Connect tap so Auto-Start voice cues work hands-free!
+  notifications.unlockAudio();
   if (ble.status === 'connected') {
+    resetMotionState();
     await ble.disconnect();
     clearTelemetryDisplay();
     return;
@@ -1505,6 +1587,8 @@ dom.toggleDemo.addEventListener('change', (e) => {
 // Workout Controls (unlock audio synchronously inside Start tap for iOS!)
 dom.btnStartPause.addEventListener('click', () => {
   notifications.unlockAudio();
+  // Manual pause overrides auto-resume until user resumes manually
+  motionState.autoPaused = false;
 
   if (engine.status === WORKOUT_STATUS.IDLE || engine.status === WORKOUT_STATUS.COMPLETED) {
     if (settings.wakeLockPreferred && isWakeLockSupported() && !wakeLockSentinel) {
@@ -1521,6 +1605,7 @@ dom.btnSkip.addEventListener('click', () => {
 });
 
 dom.btnReset.addEventListener('click', () => {
+  resetMotionState();
   const snap = engine.getSnapshot();
   if (sessionLogger.isActive && snap.totalElapsedSec >= 10) {
     finalizeAndRecordRun({ totalElapsedSec: snap.totalElapsedSec, autoSync: false });
@@ -1677,6 +1762,11 @@ dom.settingHideCompleted?.addEventListener('change', (e) => {
   renderWorkoutList();
 });
 
+dom.settingAutoMotion?.addEventListener('change', (e) => {
+  resetMotionState();
+  updateAppSettings({ autoMotionPause: e.target.checked });
+});
+
 dom.btnTestSheets?.addEventListener('click', async () => {
   updateAppSettings({
     sheetsUrl: dom.settingSheetsUrl.value.trim(),
@@ -1709,6 +1799,7 @@ dom.btnSendTestRun?.addEventListener('click', async () => {
     source: 'sim',
     durationSec: 60,
     durationFmt: '1:00',
+    distanceMi: 0.14,
     avgHr: 142,
     maxHr: 168,
     avgPace: '8:45',
@@ -1736,6 +1827,7 @@ dom.btnSendTestRun?.addEventListener('click', async () => {
         pctInZone: 95,
         pctAboveZone: 0,
         hrDriftPct: 1.2,
+        distanceMi: 0.08,
       },
       {
         phaseIndex: 2,
@@ -1753,6 +1845,7 @@ dom.btnSendTestRun?.addEventListener('click', async () => {
         pctInZone: null,
         pctAboveZone: null,
         hrDriftPct: null,
+        distanceMi: 0.06,
       },
     ],
   };
@@ -1841,6 +1934,19 @@ dom.btnClearCache?.addEventListener('click', async () => {
 engine.addEventListener('tick', (e) => {
   if (e.detail.status === WORKOUT_STATUS.RUNNING) {
     sessionLogger.recordTick(e.detail);
+    // If Auto-Pause is enabled and watch stops sending RSC notifications entirely for > 6s
+    if (
+      settings.autoMotionPause &&
+      !demoModeEnabled &&
+      ble.status === 'connected' &&
+      ble.hasRsc &&
+      motionState.lastRscAtMs &&
+      Date.now() - motionState.lastRscAtMs >= 6000
+    ) {
+      motionState.autoPaused = true;
+      engine.pause();
+      showToast('Auto-paused (watch paused).');
+    }
   }
   renderWorkoutSnapshot(e.detail);
 });
@@ -1918,7 +2024,7 @@ function init() {
   renderRunHistory();
 
   appendBleLog(
-    `App v8 | scan=${settings.bleScanMode} | sheets=${Boolean(settings.sheetsUrl)} | secure=${window.isSecureContext} | ble=${Boolean(navigator.bluetooth)}`
+    `App v9 | scan=${settings.bleScanMode} | sheets=${Boolean(settings.sheetsUrl)} | autoMotion=${Boolean(settings.autoMotionPause)} | ble=${Boolean(navigator.bluetooth)}`
   );
   appendBleLog(`UA: ${navigator.userAgent}`);
 

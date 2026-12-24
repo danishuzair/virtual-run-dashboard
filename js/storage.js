@@ -46,6 +46,7 @@ export const DEFAULT_SETTINGS = {
   autoSyncRuns: true,
   logDemoRuns: false,
   hideCompletedWorkouts: true,
+  autoMotionPause: false,
 };
 
 export const DEFAULT_WORKOUTS = [
@@ -395,6 +396,10 @@ export function loadSettings() {
         parsed.hideCompletedWorkouts !== undefined
           ? Boolean(parsed.hideCompletedWorkouts)
           : DEFAULT_SETTINGS.hideCompletedWorkouts,
+      autoMotionPause:
+        parsed.autoMotionPause !== undefined
+          ? Boolean(parsed.autoMotionPause)
+          : DEFAULT_SETTINGS.autoMotionPause,
     };
   } catch {
     return { ...DEFAULT_SETTINGS };

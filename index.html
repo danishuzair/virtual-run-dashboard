@@ -13,7 +13,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
   <link rel="apple-touch-icon" href="./icons/icon-192.png" />
-  <link rel="stylesheet" href="./css/styles.css?v=8" />
+  <link rel="stylesheet" href="./css/styles.css?v=9" />
 </head>
 <body class="view-run">
   <div class="app-shell">
@@ -399,6 +399,15 @@
             <span class="switch-track" aria-hidden="true"></span>
           </label>
 
+          <label class="setting-row" for="setting-auto-motion">
+            <div>
+              <div class="setting-title">Auto Start / Pause from Watch Motion</div>
+              <div class="setting-desc">Starts after 3s moving, pauses after 5s stopped on watch</div>
+            </div>
+            <input id="setting-auto-motion" type="checkbox" role="switch" />
+            <span class="switch-track" aria-hidden="true"></span>
+          </label>
+
           <div class="sheets-test-actions">
             <button id="btn-test-sheets" class="btn btn-sm btn-ble" type="button">Test &amp; Sync Plan</button>
             <button id="btn-send-test-run" class="btn btn-sm btn-secondary" type="button">Send Test Row</button>
@@ -412,7 +421,7 @@
             iOS / Bluefy tip: Audio unlocks automatically when you tap <strong>Start Workout</strong> or <strong>Test Audio</strong>. Keep the iPhone ring/silent switch unmuted if voice cues don't play over speaker.
           </p>
           <details class="ble-log-details">
-            <summary>BLE Diagnostic Log (v8)</summary>
+            <summary>BLE Diagnostic Log (v9)</summary>
             <pre id="ble-debug-log" class="ble-debug-log">Initializing diagnostics...</pre>
             <button id="btn-clear-cache" class="btn btn-sm btn-ghost" type="button" style="margin-top:8px;">
               Reset Cache &amp; Reload
@@ -464,6 +473,6 @@
     <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
   </div>
 
-  <script type="module" src="./js/app.js?v=8"></script>
+  <script type="module" src="./js/app.js?v=9"></script>
 </body>
 </html>

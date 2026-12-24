@@ -8,14 +8,19 @@
  * - HR Drift (Aerobic Decoupling %) comparing first-half vs second-half efficiency
  */
 
-import { METERS_PER_MILE, formatPaceMinPerMile } from './ble.js?v=8';
-import { formatClock } from './workout-engine.js?v=8';
+import { METERS_PER_MILE, formatPaceMinPerMile } from './ble.js?v=9';
+import { formatClock } from './workout-engine.js?v=9';
 
 const MIN_SAMPLES_FOR_DRIFT = 10;
 const MIN_MOVING_SPEED_MPS = 0.4;
+const MAX_SAMPLE_DT_SEC = 5;
 
 function round1(n) {
   return Math.round(n * 10) / 10;
+}
+
+function round2(n) {
+  return Math.round(n * 100) / 100;
 }
 
 function computeDriftPct(samples) {
@@ -127,13 +132,19 @@ export class SessionLogger {
     return this._active;
   }
 
+  get liveDistanceMi() {
+    return this._totalDistanceM > 0 ? round2(this._totalDistanceM / METERS_PER_MILE) : 0;
+  }
+
   reset() {
     this._active = false;
     this._startedAt = null;
     this._workout = null;
     this._source = null;
-    this._segments = new Map(); // phaseIndex -> { phase, actualSec, samples: [] }
+    this._segments = new Map(); // phaseIndex -> { phase, actualSec, distanceM, samples: [] }
     this._allSamples = [];
+    this._totalDistanceM = 0;
+    this._lastSpeedTimestampMs = null;
     this._zoneStats = { below: 0, inZone: 0, above: 0, total: 0 };
   }
 
@@ -171,6 +182,21 @@ export class SessionLogger {
       speedMps: sample.speedMps ?? null,
       cadence: sample.cadence ?? null,
     };
+
+    // Integrate distance (meters) from speed * delta-t (capped to avoid pause jumps)
+    if (point.speedMps !== null && point.speedMps >= MIN_MOVING_SPEED_MPS) {
+      if (this._lastSpeedTimestampMs !== null) {
+        const dtSec = (point.t - this._lastSpeedTimestampMs) / 1000;
+        if (dtSec > 0 && dtSec <= MAX_SAMPLE_DT_SEC) {
+          const deltaM = point.speedMps * dtSec;
+          this._totalDistanceM += deltaM;
+          entry.distanceM += deltaM;
+        }
+      }
+      this._lastSpeedTimestampMs = point.t;
+    } else if (point.speedMps !== null) {
+      this._lastSpeedTimestampMs = point.t;
+    }
 
     entry.samples.push(point);
     this._allSamples.push(point);
@@ -226,8 +252,12 @@ export class SessionLogger {
           pctInZone: stats.pctInZone,
           pctAboveZone: stats.pctAboveZone,
           hrDriftPct: stats.hrDriftPct,
+          distanceMi: seg.distanceM > 0 ? round2(seg.distanceM / METERS_PER_MILE) : null,
         };
       });
+
+    const totalDistanceMi =
+      this._totalDistanceM > 0 ? round2(this._totalDistanceM / METERS_PER_MILE) : null;
 
     const record = {
       runId,
@@ -240,6 +270,7 @@ export class SessionLogger {
       source: this._source || 'manual',
       durationSec,
       durationFmt: formatClock(durationSec),
+      distanceMi: totalDistanceMi,
       avgHr: overall.avgHr,
       minHr: overall.minHr,
       maxHr: overall.maxHr,
@@ -264,6 +295,7 @@ export class SessionLogger {
       this._segments.set(phaseIndex, {
         phase: { ...phase },
         actualSec: 0,
+        distanceM: 0,
         samples: [],
       });
     }
@@ -278,7 +310,7 @@ export function formatRunForGeminiMarkdown(run) {
   if (!run) return '';
   const lines = [
     `### Treadmill Run: ${run.workoutName} (${run.date} ${run.startTime})`,
-    `- **Duration:** ${run.durationFmt} | **Source:** ${run.source}`,
+    `- **Duration:** ${run.durationFmt}${run.distanceMi ? ` | **Distance:** ${run.distanceMi} mi` : ''} | **Source:** ${run.source}`,
     `- **Avg / Max HR:** ${run.avgHr ?? '--'} / ${run.maxHr ?? '--'} bpm`,
     `- **Avg Pace:** ${run.avgPace || '--:--'} min/mi | **Avg Cadence:** ${run.avgCadence ?? '--'} spm`,
   ];
@@ -295,13 +327,13 @@ export function formatRunForGeminiMarkdown(run) {
   if (run.notes) lines.push(`- **Notes:** ${run.notes}`);
 
   if (Array.isArray(run.segments) && run.segments.length > 0) {
-    lines.push('', '| # | Segment | Time | Target HR | Avg/Max HR | Pace | Cadence | In Zone | Drift |');
-    lines.push('| --- | --- | --- | --- | --- | --- | --- | --- | --- |');
+    lines.push('', '| # | Segment | Time | Dist (mi) | Target HR | Avg/Max HR | Pace | Cadence | In Zone | Drift |');
+    lines.push('| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |');
     for (const s of run.segments) {
       const target =
         s.targetHrMin || s.targetHrMax ? `${s.targetHrMin ?? ''}–${s.targetHrMax ?? ''}` : '—';
       lines.push(
-        `| ${s.phaseIndex} | ${s.phaseLabel} | ${formatClock(s.actualSec)} | ${target} | ${s.avgHr ?? '--'}/${s.maxHr ?? '--'} | ${s.avgPace || '--:--'} | ${s.avgCadence ?? '--'} | ${s.pctInZone !== null && s.pctInZone !== undefined ? `${s.pctInZone}%` : '—'} | ${s.hrDriftPct !== null && s.hrDriftPct !== undefined ? `${s.hrDriftPct}%` : '—'} |`
+        `| ${s.phaseIndex} | ${s.phaseLabel} | ${formatClock(s.actualSec)} | ${s.distanceMi ?? '—'} | ${target} | ${s.avgHr ?? '--'}/${s.maxHr ?? '--'} | ${s.avgPace || '--:--'} | ${s.avgCadence ?? '--'} | ${s.pctInZone !== null && s.pctInZone !== undefined ? `${s.pctInZone}%` : '—'} | ${s.hrDriftPct !== null && s.hrDriftPct !== undefined ? `${s.hrDriftPct}%` : '—'} |`
       );
     }
   }

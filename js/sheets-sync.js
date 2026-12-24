@@ -6,7 +6,7 @@
  * making direct browser-to-Sheets sync reliable in Bluefy on iOS and Chrome.
  */
 
-import { validateWorkout } from './storage.js?v=8';
+import { validateWorkout } from './storage.js?v=9';
 
 function normalizeUrl(rawUrl) {
   const trimmed = String(rawUrl || '').trim();

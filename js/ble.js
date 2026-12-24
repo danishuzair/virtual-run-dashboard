@@ -106,7 +106,10 @@ export function parseRscMeasurement(rawValue) {
   const flags = dataView.getUint8(0);
   const rawSpeed = dataView.getUint16(1, true);
   const speedMps = rawSpeed / 256;
-  const cadence = dataView.getUint8(3);
+  const rawCadence = dataView.getUint8(3);
+  // BLE RSC (0x2A53) defines cadence in strides/min (~85-95); double to steps/min (~170-190)
+  // to match Garmin's watch display, while preserving sensors that already send full spm.
+  const cadence = rawCadence > 0 && rawCadence < 125 ? rawCadence * 2 : rawCadence;
 
   let offset = 4;
   let strideLengthM = null;
