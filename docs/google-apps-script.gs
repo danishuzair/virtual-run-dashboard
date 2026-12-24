@@ -707,3 +707,130 @@ function setupDailyIntervalsTrigger() {
   Logger.log('Daily Intervals.icu auto-sync trigger installed (~9 PM)!');
   return 'Daily Intervals.icu auto-sync trigger installed (~9 PM)!';
 }
+
+function parsePaceStringToSec(val) {
+  if (!val) return null;
+  // Handle Google Sheets auto-formatting "8:45" as a Date or plain string
+  if (val instanceof Date) {
+    // Sheets parses "8:45" as 08:45:00 (hours=min, minutes=sec) or 00:08:45
+    const h = val.getHours();
+    const m = val.getMinutes();
+    const s = val.getSeconds();
+    if (h === 0 && (m > 0 || s > 0)) return m * 60 + s;
+    if (h > 0 && s === 0) return h * 60 + m;
+    return null;
+  }
+  const m = String(val).trim().match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return null;
+  const sec = Number(m[1]) * 60 + Number(m[2]);
+  return sec > 0 ? sec : null;
+}
+
+function parseMilesFromNotes(notes) {
+  const m = String(notes || '').match(/(\d+(?:\.\d+)?)\s*mi\b/i);
+  if (!m) return null;
+  const val = Number(m[1]);
+  return isFinite(val) && val > 0 ? Math.round(val * 100) / 100 : null;
+}
+
+/**
+ * ONE-TIME CLEANUP HELPER:
+ * Fixes already-logged rows in `Runs` and `Segments`:
+ * - Doubles half-cadence values (< 125) to full spm (safe to run multiple times)
+ * - Backfills blank `distance_mi` cells using notes miles or (duration_sec / avg_pace)
+ */
+function fixExistingRunsCadenceAndDistance() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const { runsSheet, segsSheet } = ensureAllTabs(ss);
+  let fixedCadence = 0;
+  let fixedDistance = 0;
+
+  // 1. Fix Segments tab (Col 7=actual_sec, Col 13=avg_pace, Col 14=avg_cadence, Col 19=distance_mi)
+  const segDistByRunId = {};
+  const lastSegRow = segsSheet.getLastRow();
+  if (lastSegRow >= 2) {
+    const segRange = segsSheet.getRange(2, 1, lastSegRow - 1, SEGMENTS_HEADERS.length);
+    const segRows = segRange.getValues();
+    let segChanged = false;
+
+    for (let i = 0; i < segRows.length; i++) {
+      const row = segRows[i];
+      const runId = String(row[0] || '').trim();
+      const actualSec = Number(row[6]) || 0;
+      const paceSec = parsePaceStringToSec(row[12]);
+      const cad = Number(row[13]);
+      const existingDist = row[18];
+
+      if (isFinite(cad) && cad > 0 && cad < 125) {
+        row[13] = Math.round(cad * 2);
+        fixedCadence += 1;
+        segChanged = true;
+      }
+
+      let distVal = Number(existingDist);
+      if ((!existingDist && existingDist !== 0) || !isFinite(distVal) || distVal <= 0) {
+        if (actualSec > 0 && paceSec) {
+          distVal = Math.round((actualSec / paceSec) * 100) / 100;
+          row[18] = distVal;
+          fixedDistance += 1;
+          segChanged = true;
+        }
+      }
+      if (runId && isFinite(distVal) && distVal > 0) {
+        segDistByRunId[runId] = (segDistByRunId[runId] || 0) + distVal;
+      }
+    }
+
+    if (segChanged) {
+      segRange.setValues(segRows);
+    }
+  }
+
+  // 2. Fix Runs tab (Col 6=duration_sec, Col 10=avg_pace, Col 11=avg_cadence, Col 17=notes, Col 18=distance_mi)
+  const lastRunRow = runsSheet.getLastRow();
+  if (lastRunRow >= 2) {
+    const runRange = runsSheet.getRange(2, 1, lastRunRow - 1, RUNS_HEADERS.length);
+    const runRows = runRange.getValues();
+    let runChanged = false;
+
+    for (let i = 0; i < runRows.length; i++) {
+      const row = runRows[i];
+      const runId = String(row[0] || '').trim();
+      const durationSec = Number(row[5]) || 0;
+      const paceSec = parsePaceStringToSec(row[9]);
+      const cad = Number(row[10]);
+      const notes = row[16];
+      const existingDist = row[17];
+
+      if (isFinite(cad) && cad > 0 && cad < 125) {
+        row[10] = Math.round(cad * 2);
+        fixedCadence += 1;
+        runChanged = true;
+      }
+
+      if ((!existingDist && existingDist !== 0) || !isFinite(Number(existingDist)) || Number(existingDist) <= 0) {
+        let computed = parseMilesFromNotes(notes);
+        if (!computed && durationSec > 0 && paceSec) {
+          computed = Math.round((durationSec / paceSec) * 100) / 100;
+        }
+        if (!computed && runId && segDistByRunId[runId]) {
+          computed = Math.round(segDistByRunId[runId] * 100) / 100;
+        }
+        if (computed && computed > 0) {
+          row[17] = computed;
+          fixedDistance += 1;
+          runChanged = true;
+        }
+      }
+    }
+
+    if (runChanged) {
+      runRange.setValues(runRows);
+    }
+  }
+
+  const msg =
+    'Cleanup complete: fixed ' + fixedCadence + ' cadence cells and ' + fixedDistance + ' distance cells.';
+  Logger.log(msg);
+  return msg;
+}
